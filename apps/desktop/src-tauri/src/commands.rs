@@ -1,0 +1,108 @@
+//! Tauri commands called by the React front end.
+
+use crate::ipc::protocol::Command;
+use crate::ipc::{Bridge, CommandOutcome, LinkStatus};
+use crate::plugin_manager::{self, PluginState};
+use crate::sync::{self, SyncError, SyncOptions};
+use serde::Serialize;
+use std::path::PathBuf;
+use std::time::Duration;
+use tauri::State;
+
+pub struct AppState {
+    pub bridge: Bridge,
+    /// The plug-in folder shipped with this build.
+    pub bundled_plugin: Option<PathBuf>,
+}
+
+#[derive(Serialize)]
+pub struct StatusDto {
+    pub link: LinkStatus,
+    pub plugin: PluginState,
+    pub bundled_version: Option<String>,
+    pub installed_version: Option<String>,
+    pub modules_dir: Option<String>,
+}
+
+fn installed_version() -> Option<String> {
+    plugin_manager::modules_dir()
+        .map(|m| m.join(plugin_manager::PLUGIN_DIR_NAME))
+        .and_then(|p| plugin_manager::read_plugin_version(&p))
+}
+
+#[tauri::command]
+pub async fn get_status(state: State<'_, AppState>) -> Result<StatusDto, String> {
+    let link = state.bridge.status();
+    let installed = installed_version();
+    let bundled = state.bridge.bundled_plugin_version().map(str::to_string);
+    let online_version = if link.online { link.heartbeat.as_ref().map(|h| h.plugin_version.clone()) } else { None };
+    let running = tauri::async_runtime::spawn_blocking(plugin_manager::lrc_running).await.unwrap_or(false);
+    let plugin = plugin_manager::evaluate(plugin_manager::Inputs {
+        installed_version: installed.as_deref(),
+        bundled_version: bundled.as_deref(),
+        online_version: online_version.as_deref(),
+        lrc_running: running,
+    });
+    Ok(StatusDto {
+        link,
+        plugin,
+        bundled_version: bundled,
+        installed_version: installed,
+        modules_dir: plugin_manager::modules_dir().map(|p| p.display().to_string()),
+    })
+}
+
+#[derive(Serialize)]
+pub struct SyncStarted {
+    pub group: String,
+    pub folder: String,
+    pub file_count: usize,
+    pub command_ids: Vec<String>,
+}
+
+/// Drop target action: silent import + lock folder view + open Develop.
+#[tauri::command]
+pub fn sync_folder(state: State<'_, AppState>, path: String) -> Result<SyncStarted, SyncError> {
+    let plan = sync::plan(std::path::Path::new(&path), SyncOptions::default())?;
+    let command_ids = plan
+        .commands
+        .into_iter()
+        .map(|c| state.bridge.send(c).0)
+        .collect();
+    Ok(SyncStarted { group: plan.group, folder: plan.folder, file_count: plan.file_count, command_ids })
+}
+
+/// Round trip through both channels, for Settings & Diagnostics.
+#[tauri::command]
+pub async fn ping_plugin(state: State<'_, AppState>) -> Result<u64, String> {
+    let started = std::time::Instant::now();
+    let (_, rx) = state.bridge.send(Command::Ping);
+    match tokio::time::timeout(Duration::from_secs(45), rx).await {
+        Ok(Ok(CommandOutcome::Acked { .. })) => Ok(started.elapsed().as_millis() as u64),
+        Ok(Ok(other)) => Err(format!("{other:?}")),
+        _ => Err("timed_out".into()),
+    }
+}
+
+#[tauri::command]
+pub fn install_plugin(state: State<'_, AppState>) -> Result<String, String> {
+    let bundled = state.bundled_plugin.as_ref().ok_or("bundled plug-in not found")?;
+    let modules = plugin_manager::modules_dir().ok_or("Lightroom Modules folder not found")?;
+    plugin_manager::install(bundled, &modules)
+        .map(|p| p.display().to_string())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn reveal_modules_dir() -> Result<(), String> {
+    let dir = plugin_manager::modules_dir().ok_or("Lightroom Modules folder not found")?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    #[cfg(target_os = "macos")]
+    let program = "open";
+    #[cfg(target_os = "windows")]
+    let program = "explorer";
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let program = "xdg-open";
+    std::process::Command::new(program).arg(&dir).spawn().map_err(|e| e.to_string())?;
+    Ok(())
+}

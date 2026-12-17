@@ -1,0 +1,53 @@
+import { useState } from "react";
+import { useStatus } from "./bridge";
+import { t, type I18nKey } from "./i18n";
+import { Sessions } from "./views/Sessions";
+import { Settings } from "./views/Settings";
+
+type Tab = "sessions" | "cull" | "export" | "settings";
+
+const TABS: { id: Tab; label: I18nKey; milestone?: string }[] = [
+  { id: "sessions", label: "nav.sessions" },
+  { id: "cull", label: "nav.cull", milestone: "M3" },
+  { id: "export", label: "nav.export", milestone: "M4" },
+  { id: "settings", label: "nav.settings" },
+];
+
+export function App() {
+  const [tab, setTab] = useState<Tab>("sessions");
+  const [status, refresh] = useStatus();
+  const online = status?.link.online ?? false;
+
+  return (
+    <div className="flex h-full">
+      <nav className="flex w-56 shrink-0 flex-col border-r border-ink-800 bg-ink-950 px-3 py-5">
+        <div className="px-3 pb-6 text-sm font-semibold tracking-wide text-fog-100">LighterRoom</div>
+        {TABS.map((tb) => {
+          const disabled = !!tb.milestone;
+          const active = tab === tb.id;
+          return (
+            <button
+              key={tb.id}
+              disabled={disabled}
+              onClick={() => setTab(tb.id)}
+              className={`mb-1 flex items-center justify-between rounded-md px-3 py-2 text-left text-sm transition-colors ${
+                active ? "bg-ink-800 text-fog-100" : disabled ? "cursor-default text-fog-500/60" : "text-fog-300 hover:bg-ink-850"
+              }`}
+            >
+              {t(tb.label)}
+              {tb.milestone && <span className="text-[10px] text-fog-500/70">{t("nav.soon")}</span>}
+            </button>
+          );
+        })}
+        <div className="mt-auto flex items-center gap-2 px-3 text-xs text-fog-500">
+          <span className={`h-2 w-2 rounded-full ${online ? "bg-ok" : "bg-bad"}`} />
+          <span className="leading-tight">{online ? t("link.online") : t("link.offline")}</span>
+        </div>
+      </nav>
+      <main className="min-w-0 flex-1">
+        {tab === "sessions" && <Sessions online={online} />}
+        {tab === "settings" && <Settings status={status} refresh={refresh} />}
+      </main>
+    </div>
+  );
+}

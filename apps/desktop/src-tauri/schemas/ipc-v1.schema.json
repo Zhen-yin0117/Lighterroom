@@ -1,0 +1,701 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lighterroom.dev/schemas/ipc-v1.json",
+  "title": "LighterRoom IPC v1",
+  "$defs": {
+    "ulid": {
+      "type": "string",
+      "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "absPath": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 4096,
+      "description": "绝对路径，原样使用文件系统给出的形式（见 §3.4 路径规范化）"
+    },
+    "batch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seq",
+        "total"
+      ],
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "group": {
+          "$ref": "#/$defs/ulid",
+          "description": "同组分片共用；最后一片 seq==total 时触发视图锁定"
+        }
+      }
+    },
+    "module": {
+      "enum": [
+        "library",
+        "develop",
+        null
+      ]
+    },
+    "selectPolicy": {
+      "enum": [
+        "new",
+        "all",
+        "first",
+        "none"
+      ]
+    },
+    "rating": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0,
+      "maximum": 5
+    },
+    "pick": {
+      "enum": [
+        -1,
+        0,
+        1,
+        null
+      ]
+    },
+    "label": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 64
+    },
+    "envelopeBase": {
+      "type": "object",
+      "required": [
+        "v",
+        "id",
+        "type",
+        "ts",
+        "payload"
+      ],
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "#/$defs/ulid"
+        },
+        "type": {
+          "type": "string"
+        },
+        "ts": {
+          "type": "integer",
+          "description": "Unix 毫秒"
+        },
+        "auth": {
+          "type": "string",
+          "minLength": 43,
+          "maxLength": 43
+        },
+        "reply_to": {
+          "$ref": "#/$defs/ulid"
+        },
+        "payload": {
+          "type": "object"
+        }
+      }
+    },
+    "sync_folder": {
+      "description": "C 通道。静默入库（去重）+ 锁定真实文件夹视图 + 可选切模块",
+      "allOf": [
+        {
+          "$ref": "#/$defs/envelopeBase"
+        }
+      ],
+      "properties": {
+        "type": {
+          "const": "sync_folder"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "folder_path",
+            "mode",
+            "files"
+          ],
+          "properties": {
+            "folder_path": {
+              "$ref": "#/$defs/absPath"
+            },
+            "mode": {
+              "enum": [
+                "import_and_lock",
+                "lock_only",
+                "import_only"
+              ],
+              "description": "import_only 用于监听会话：入库但不改动当前视图"
+            },
+            "files": {
+              "type": "array",
+              "maxItems": 500,
+              "items": {
+                "$ref": "#/$defs/absPath"
+              },
+              "description": "桌面端已完成扩展名过滤与写入稳定检测；lock_only 时可为空"
+            },
+            "switch_to": {
+              "$ref": "#/$defs/module"
+            },
+            "select": {
+              "$ref": "#/$defs/selectPolicy"
+            },
+            "only_if_active_source_is": {
+              "$ref": "#/$defs/absPath",
+              "description": "监听会话用：仅当用户当前视图仍是该文件夹时才刷新选择，否则只入库"
+            },
+            "batch": {
+              "$ref": "#/$defs/batch"
+            }
+          }
+        }
+      }
+    },
+    "import_with_metadata": {
+      "description": "C 通道。Cull 送入 LrC：入库 + 写星级/旗标/色标 + 锁定视图",
+      "allOf": [
+        {
+          "$ref": "#/$defs/envelopeBase"
+        }
+      ],
+      "properties": {
+        "type": {
+          "const": "import_with_metadata"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "folder_path",
+            "items"
+          ],
+          "properties": {
+            "folder_path": {
+              "$ref": "#/$defs/absPath"
+            },
+            "items": {
+              "type": "array",
+              "maxItems": 300,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "path"
+                ],
+                "properties": {
+                  "path": {
+                    "$ref": "#/$defs/absPath"
+                  },
+                  "rating": {
+                    "$ref": "#/$defs/rating"
+                  },
+                  "pick": {
+                    "$ref": "#/$defs/pick"
+                  },
+                  "label": {
+                    "$ref": "#/$defs/label"
+                  }
+                }
+              }
+            },
+            "overwrite_existing_metadata": {
+              "type": "boolean",
+              "default": false,
+              "description": "已在目录中的照片是否覆盖其星级/旗标（默认只写新入库的照片）"
+            },
+            "lock_folder": {
+              "type": "boolean",
+              "default": true
+            },
+            "switch_to": {
+              "$ref": "#/$defs/module"
+            },
+            "select": {
+              "$ref": "#/$defs/selectPolicy"
+            },
+            "batch": {
+              "$ref": "#/$defs/batch"
+            }
+          }
+        }
+      }
+    },
+    "ping": {
+      "description": "C 通道。探活，插件回 ack，用来测指令通道的往返时延",
+      "allOf": [
+        {
+          "$ref": "#/$defs/envelopeBase"
+        }
+      ],
+      "properties": {
+        "type": {
+          "const": "ping"
+        },
+        "payload": {
+          "type": "object",
+          "maxProperties": 0
+        }
+      }
+    },
+    "heartbeat": {
+      "description": "R 通道 POST /v1/heartbeat。每 5 s 一次",
+      "allOf": [
+        {
+          "$ref": "#/$defs/envelopeBase"
+        }
+      ],
+      "properties": {
+        "type": {
+          "const": "heartbeat"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "plugin_version",
+            "lrc_version",
+            "socket_port",
+            "socket_state",
+            "catalog_name",
+            "platform"
+          ],
+          "properties": {
+            "plugin_version": {
+              "type": "string",
+              "pattern": "^\\d+\\.\\d+\\.\\d+$"
+            },
+            "lrc_version": {
+              "type": "string",
+              "description": "LrApplication.versionString()"
+            },
+            "sdk_version": {
+              "type": "number",
+              "description": "LrApplication.versionTable().major"
+            },
+            "catalog_name": {
+              "type": "string",
+              "description": "只发 LrPathUtils.leafName(catalog:getPath())，不发完整路径（路径里有用户名）"
+            },
+            "socket_port": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "socket_state": {
+              "enum": [
+                "listening",
+                "connected",
+                "rebinding"
+              ]
+            },
+            "platform": {
+              "enum": [
+                "mac",
+                "win"
+              ]
+            },
+            "ui_language": {
+              "type": "string",
+              "description": "LrLocalization.currentLanguage()"
+            },
+            "uptime_s": {
+              "type": "integer"
+            },
+            "last_wake_gap_s": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "description": "最近一次检测到的休眠间隔，诊断用"
+            }
+          }
+        }
+      }
+    },
+    "heartbeat_response": {
+      "description": "HTTP 200 响应体",
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "const": true
+        },
+        "desktop_version": {
+          "type": "string"
+        },
+        "plugin_update_available": {
+          "type": "boolean"
+        },
+        "fallback_commands": {
+          "type": "array",
+          "maxItems": 4,
+          "description": "降级通道：桌面端连续 2 次连不上 socket 时，把待发指令（完整信封）放在这里由心跳捎带；插件按普通指令执行（同样做幂等）",
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "ack": {
+      "description": "R 通道 POST /v1/ack",
+      "allOf": [
+        {
+          "$ref": "#/$defs/envelopeBase"
+        }
+      ],
+      "required": [
+        "reply_to"
+      ],
+      "properties": {
+        "type": {
+          "const": "ack"
+        },
+        "payload": {
+          "type": "object",
+          "required": [
+            "status",
+            "elapsed_ms"
+          ],
+          "properties": {
+            "status": {
+              "enum": [
+                "ok",
+                "partial"
+              ]
+            },
+            "elapsed_ms": {
+              "type": "integer"
+            },
+            "imported": {
+              "type": "integer"
+            },
+            "skipped_existing": {
+              "type": "integer"
+            },
+            "metadata_written": {
+              "type": "integer"
+            },
+            "failed": {
+              "type": "array",
+              "maxItems": 500,
+              "items": {
+                "type": "object",
+                "required": [
+                  "path",
+                  "code"
+                ],
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "code": {
+                    "$ref": "#/$defs/errorCode"
+                  }
+                }
+              }
+            },
+            "folder_locked": {
+              "type": "boolean"
+            },
+            "module": {
+              "$ref": "#/$defs/module"
+            },
+            "batch": {
+              "$ref": "#/$defs/batch"
+            }
+          }
+        }
+      }
+    },
+    "errorCode": {
+      "enum": [
+        "AUTH_FAILED",
+        "BAD_REQUEST",
+        "UNSUPPORTED_VERSION",
+        "UNSUPPORTED_TYPE",
+        "CATALOG_WRITE_TIMEOUT",
+        "FILE_NOT_FOUND",
+        "ADD_PHOTO_FAILED",
+        "FOLDER_NOT_REGISTERED",
+        "SET_SOURCE_FAILED",
+        "METADATA_WRITE_FAILED",
+        "LABEL_NOT_IN_ACTIVE_SET",
+        "EXPORT_RENDER_FAILED",
+        "PIPELINE_REJECTED",
+        "DESKTOP_UNREACHABLE",
+        "INTERNAL"
+      ]
+    },
+    "error": {
+      "description": "R 通道 POST /v1/error。reply_to 可为空（例如插件自发的 socket 故障）",
+      "allOf": [
+        {
+          "$ref": "#/$defs/envelopeBase"
+        }
+      ],
+      "properties": {
+        "type": {
+          "const": "error"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "code",
+            "message",
+            "retryable"
+          ],
+          "properties": {
+            "code": {
+              "$ref": "#/$defs/errorCode"
+            },
+            "message": {
+              "type": "string",
+              "maxLength": 2000
+            },
+            "retryable": {
+              "type": "boolean"
+            },
+            "detail": {
+              "type": "object",
+              "description": "Lua 堆栈或结构化上下文；导出诊断包时脱敏"
+            }
+          }
+        }
+      }
+    },
+    "exportPhotoMeta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "local_id",
+        "file_name"
+      ],
+      "properties": {
+        "local_id": {
+          "type": "integer",
+          "description": "photo.localIdentifier"
+        },
+        "file_name": {
+          "type": "string"
+        },
+        "capture_time": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO 8601，来自 getRawMetadata('dateTimeOriginal')，LrDate 转换"
+        },
+        "make": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lens": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "focal_length_mm": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "f_number": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "exposure_time_s": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "iso": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "rating": {
+          "$ref": "#/$defs/rating"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "export_begin": {
+      "description": "R 通道 POST /v1/export/begin。在 postProcessRenderedPhotos 开头发送",
+      "allOf": [
+        {
+          "$ref": "#/$defs/envelopeBase"
+        }
+      ],
+      "properties": {
+        "type": {
+          "const": "export_begin"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "export_session_id",
+            "preset_id",
+            "master_disposition",
+            "count"
+          ],
+          "properties": {
+            "export_session_id": {
+              "$ref": "#/$defs/ulid"
+            },
+            "preset_id": {
+              "type": "string"
+            },
+            "count": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "master_disposition": {
+              "enum": [
+                "keep",
+                "delete_after_success"
+              ]
+            },
+            "reimport_enabled": {
+              "type": "boolean",
+              "description": "exportSettings.LR_reimportExportedPhoto；为 true 时插件强制 keep"
+            }
+          }
+        }
+      }
+    },
+    "export_pipeline_trigger": {
+      "description": "R 通道 POST /v1/export/trigger。每渲染完成一张发一条（流式并行）",
+      "allOf": [
+        {
+          "$ref": "#/$defs/envelopeBase"
+        }
+      ],
+      "properties": {
+        "type": {
+          "const": "export_pipeline_trigger"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "export_session_id",
+            "index",
+            "master_path",
+            "master_size",
+            "master_mtime",
+            "photo"
+          ],
+          "properties": {
+            "export_session_id": {
+              "$ref": "#/$defs/ulid"
+            },
+            "index": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "master_path": {
+              "$ref": "#/$defs/absPath"
+            },
+            "master_size": {
+              "type": "integer",
+              "description": "LrFileUtils.fileAttributes(path).fileSize"
+            },
+            "master_mtime": {
+              "type": "number",
+              "description": "fileModificationDate（Cocoa 时间戳，原样回传，桌面端只做相等比较）"
+            },
+            "photo": {
+              "$ref": "#/$defs/exportPhotoMeta"
+            }
+          }
+        }
+      }
+    },
+    "export_trigger_response": {
+      "description": "HTTP 202 响应体",
+      "type": "object",
+      "required": [
+        "job_id"
+      ],
+      "properties": {
+        "job_id": {
+          "$ref": "#/$defs/ulid"
+        }
+      }
+    },
+    "export_end": {
+      "description": "R 通道 POST /v1/export/end。renditions 循环结束后发送；它是桌面端可以动母版的唯一前提",
+      "allOf": [
+        {
+          "$ref": "#/$defs/envelopeBase"
+        }
+      ],
+      "properties": {
+        "type": {
+          "const": "export_end"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "export_session_id",
+            "rendered",
+            "failed",
+            "cancelled"
+          ],
+          "properties": {
+            "export_session_id": {
+              "$ref": "#/$defs/ulid"
+            },
+            "rendered": {
+              "type": "integer"
+            },
+            "failed": {
+              "type": "integer"
+            },
+            "cancelled": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    }
+  }
+}

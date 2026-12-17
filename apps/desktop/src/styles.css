@@ -1,0 +1,36 @@
+@import "tailwindcss";
+
+/* Neutral darkroom palette (SPEC §2.2): no color cast, muted amber accent. */
+@theme {
+  --color-ink-950: #0e0e10;
+  --color-ink-900: #121214;
+  --color-ink-850: #1a1a1e;
+  --color-ink-800: #242429;
+  --color-ink-700: #2f2f35;
+  --color-ink-600: #3c3c43;
+  --color-fog-500: #7c7c84;
+  --color-fog-300: #b4b4ba;
+  --color-fog-100: #e4e4e6;
+  --color-amber-soft: #c9a86a;
+  --color-amber-dim: #8a7550;
+  --color-ok: #8fae8b;
+  --color-warn: #c9a86a;
+  --color-bad: #c58a84;
+  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background: var(--color-ink-900);
+  color: var(--color-fog-100);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+::selection {
+  background: var(--color-amber-dim);
+}
