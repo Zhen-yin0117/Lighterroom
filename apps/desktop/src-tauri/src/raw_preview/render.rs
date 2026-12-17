@@ -50,10 +50,11 @@ pub struct Rendered {
     pub source: &'static str,
 }
 
-struct Rgb {
-    w: u32,
-    h: u32,
-    px: Vec<u8>,
+#[derive(Debug)]
+pub struct Rgb {
+    pub w: u32,
+    pub h: u32,
+    pub px: Vec<u8>,
 }
 
 fn decode_jpeg(data: &[u8], target: Option<u32>) -> Result<Rgb, PreviewError> {
@@ -121,7 +122,7 @@ fn fit(img: Rgb, target: Option<u32>) -> Result<Rgb, PreviewError> {
 }
 
 /// Apply EXIF orientation 1–8 so the pixels are upright.
-fn orient(img: Rgb, o: u8) -> Rgb {
+pub(crate) fn orient(img: Rgb, o: u8) -> Rgb {
     if !(2..=8).contains(&o) {
         return img;
     }

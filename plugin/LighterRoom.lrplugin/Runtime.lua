@@ -105,4 +105,29 @@ function Runtime.post(route, kind, payload, replyTo, timeout)
 	return status, decoded
 end
 
+--- GET a route. Returns (status, decodedBody); status is nil when unreachable.
+function Runtime.get(route, timeout)
+	if not cached and not Runtime.reload() then
+		return nil, nil
+	end
+	local function once()
+		local url = string.format("http://127.0.0.1:%d%s", cached.port, route)
+		local headers = { { field = "X-LighterRoom-Token", value = cached.token } }
+		local body, respHeaders = LrHttp.get(url, headers, timeout or 5)
+		return respHeaders and respHeaders.status, body
+	end
+	local status, body = once()
+	if (status == nil or status == 401) and Runtime.reload() then
+		status, body = once()
+	end
+	local decoded = nil
+	if body and body ~= "" then
+		local ok, v = pcall(JSON.decode, body)
+		if ok then
+			decoded = v
+		end
+	end
+	return status, decoded
+end
+
 return Runtime

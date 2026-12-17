@@ -3,6 +3,9 @@
 use crate::cull::{CullError, CullManager, CullOpened, Mark, SendScope};
 use crate::ipc::protocol::Command;
 use crate::ipc::{Bridge, CommandOutcome, LinkStatus};
+use crate::pipeline::frame::{FrameTemplate, Fields};
+use crate::pipeline::jobs::{ExportManager, Journal, SessionSummary};
+use crate::pipeline::preset::{FrameOptions, Output, Preset};
 use crate::plugin_manager::{self, PluginState};
 use crate::sync::{self, SyncError, SyncOptions};
 use crate::watcher::session::{SessionView, WatchError, WatchManager};
@@ -15,6 +18,7 @@ pub struct AppState {
     pub bridge: Bridge,
     pub watch: WatchManager,
     pub cull: std::sync::Arc<CullManager>,
+    pub export: ExportManager,
     /// The plug-in folder shipped with this build.
     pub bundled_plugin: Option<PathBuf>,
 }
@@ -97,18 +101,22 @@ pub fn install_plugin(state: State<'_, AppState>) -> Result<String, String> {
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-pub fn reveal_modules_dir() -> Result<(), String> {
-    let dir = plugin_manager::modules_dir().ok_or("Lightroom Modules folder not found")?;
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+fn open_in_file_manager(dir: &std::path::Path) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     let program = "open";
     #[cfg(target_os = "windows")]
     let program = "explorer";
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let program = "xdg-open";
-    std::process::Command::new(program).arg(&dir).spawn().map_err(|e| e.to_string())?;
+    std::process::Command::new(program).arg(dir).spawn().map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[tauri::command]
+pub fn reveal_modules_dir() -> Result<(), String> {
+    let dir = plugin_manager::modules_dir().ok_or("Lightroom Modules folder not found")?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    open_in_file_manager(&dir)
 }
 
 #[tauri::command]
@@ -162,4 +170,131 @@ pub fn cull_send(
     let (group, folder, commands, file_count) = state.cull.plan_send(session, scope, &labels)?;
     let command_ids = commands.into_iter().map(|c| state.bridge.send(c).0).collect();
     Ok(SyncStarted { group, folder, file_count, command_ids })
+}
+
+// ----- Export pipeline (M4) -----
+
+#[tauri::command]
+pub fn export_presets(state: State<'_, AppState>) -> Vec<Preset> {
+    state.export.presets().list()
+}
+
+#[tauri::command]
+pub fn export_save_presets(state: State<'_, AppState>, presets: Vec<Preset>) -> Result<(), String> {
+    state.export.presets().save(presets).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn export_frames(state: State<'_, AppState>) -> Vec<FrameTemplate> {
+    state.export.frames().list()
+}
+
+#[tauri::command]
+pub fn export_import_frame(state: State<'_, AppState>, path: String) -> Result<FrameTemplate, String> {
+    state.export.frames().import(std::path::Path::new(&path)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn export_sessions(state: State<'_, AppState>) -> Vec<SessionSummary> {
+    state.export.list()
+}
+
+#[tauri::command]
+pub fn export_journal(state: State<'_, AppState>, session: String) -> Option<Journal> {
+    state.export.journal(&session)
+}
+
+#[tauri::command]
+pub fn export_trash_master(state: State<'_, AppState>, session: String, index: u32) -> Result<(), String> {
+    state.export.trash_master(&session, index)
+}
+
+/// Open a folder in Finder / Explorer.
+#[tauri::command]
+pub fn reveal_folder(path: String) -> Result<(), String> {
+    let p = std::path::Path::new(&path);
+    if !p.is_dir() {
+        return Err("folder not found".into());
+    }
+    open_in_file_manager(p)
+}
+
+/// A built-in sample picture: dusk sky, sun, two layers of hills.
+fn sample_photo(w: u32, h: u32) -> crate::pipeline::image::Rgb {
+    let mut px = Vec::with_capacity((w * h * 3) as usize);
+    let (fw, fh) = (w as f32, h as f32);
+    for y in 0..h {
+        for x in 0..w {
+            let (xf, yf) = (x as f32 / fw, y as f32 / fh);
+            let mut c = [
+                40.0 + 200.0 * yf.powf(1.4),
+                50.0 + 110.0 * yf,
+                110.0 - 30.0 * yf,
+            ];
+            let d = ((xf - 0.68).powi(2) * (fw / fh).powi(2) + (yf - 0.55).powi(2)).sqrt();
+            if d < 0.07 {
+                c = [255.0, 226.0, 170.0];
+            } else if d < 0.2 {
+                let g = 1.0 - (d - 0.07) / 0.13;
+                c = [c[0] + 60.0 * g, c[1] + 40.0 * g, c[2] + 10.0 * g];
+            }
+            let hill1 = 0.68 + 0.06 * (xf * 7.0).sin() + 0.03 * (xf * 17.0).cos();
+            let hill2 = 0.80 + 0.05 * (xf * 4.0 + 1.0).sin();
+            if yf > hill2 {
+                c = [22.0, 24.0, 34.0];
+            } else if yf > hill1 {
+                c = [58.0, 52.0, 72.0];
+            }
+            px.extend(c.iter().map(|v| v.clamp(0.0, 255.0) as u8));
+        }
+    }
+    crate::pipeline::image::Rgb { w, h, px }
+}
+
+#[derive(Serialize)]
+pub struct PreviewDto {
+    pub data_url: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Render one output of a preset on a sample picture (or a picture the
+/// user picked), for the live preview in the pipeline editor.
+#[tauri::command]
+pub async fn export_preview(
+    state: State<'_, AppState>,
+    output: Output,
+    frame_options: FrameOptions,
+    sample_path: Option<String>,
+) -> Result<PreviewDto, String> {
+    let export = state.export.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        use base64::Engine;
+        let master = match sample_path {
+            Some(p) => {
+                let r = crate::raw_preview::render::render(std::path::Path::new(&p), crate::raw_preview::render::Variant::Fit(1400))
+                    .map_err(|e| e.to_string())?;
+                crate::pipeline::image::decode_master(&r.jpeg).map_err(|e| e.to_string())?.0
+            }
+            None => sample_photo(1500, 1000),
+        };
+        let frame = match &output.frame {
+            Some(id) => Some(export.frames().get(id).map_err(|e| e.to_string())?),
+            None => None,
+        };
+        let mut o = output;
+        o.long_edge = Some(1100);
+        o.max_kb = None;
+        o.quality = 88;
+        o.keep_exif = false;
+        let fields = Fields::sample_with(&frame_options);
+        let enc = crate::pipeline::render_output(&master, &Default::default(), &o, frame.as_ref(), &fields).map_err(|e| e.to_string())?;
+        Ok(PreviewDto {
+            data_url: format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(&enc.bytes)),
+            width: enc.width,
+            height: enc.height,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }

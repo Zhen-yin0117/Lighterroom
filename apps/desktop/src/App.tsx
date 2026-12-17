@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useStatus } from "./bridge";
 import { t, type I18nKey } from "./i18n";
 import { Cull } from "./views/Cull";
+import { Export } from "./views/Export";
 import { Sessions } from "./views/Sessions";
 import { Settings } from "./views/Settings";
 
@@ -10,7 +11,7 @@ type Tab = "sessions" | "cull" | "export" | "settings";
 const TABS: { id: Tab; label: I18nKey; milestone?: string }[] = [
   { id: "sessions", label: "nav.sessions" },
   { id: "cull", label: "nav.cull" },
-  { id: "export", label: "nav.export", milestone: "M4" },
+  { id: "export", label: "nav.export" },
   { id: "settings", label: "nav.settings" },
 ];
 
@@ -51,6 +52,7 @@ export function App() {
         <div className={tab === "cull" ? "h-full" : "hidden"}>
           <Cull active={tab === "cull"} status={status} />
         </div>
+        {tab === "export" && <Export />}
         {tab === "settings" && <Settings status={status} refresh={refresh} />}
       </main>
     </div>

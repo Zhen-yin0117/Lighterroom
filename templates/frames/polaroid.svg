@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="{{W}}" height="{{H}}" viewBox="0 0 {{VW}} {{VH}}"
+     data-lr-name="拍立得 Instant" data-lr-pad="50 50 252 50">
+  <rect width="{{VW}}" height="{{VH}}" fill="#f4f1ea"/>
+  <g transform="translate(0 {{PB}})" text-anchor="middle">
+    <text x="{{CX}}" y="122" font-size="58" fill="#2a2a2a" font-family="Snell Roundhand, Bradley Hand, Segoe Script, Brush Script MT, cursive">{{sig_or_camera}}</text>
+    <text x="{{CX}}" y="186" font-size="19" letter-spacing="1" fill="#8d877b" font-family="Helvetica Neue, Helvetica, Arial, PingFang SC, Microsoft YaHei, sans-serif">{{params}}</text>
+    <text x="{{CX}}" y="216" font-size="16" fill="#aaa497" font-family="Helvetica Neue, Helvetica, Arial, PingFang SC, Microsoft YaHei, sans-serif">{{date}}</text>
+  </g>
+</svg>

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="{{W}}" height="{{H}}" viewBox="0 0 {{VW}} {{VH}}"
+     data-lr-name="暗房深边 Darkroom" data-lr-pad="56 56 172 56">
+  <rect width="{{VW}}" height="{{VH}}" fill="#111111"/>
+  <rect x="{{PX}}" y="{{PY}}" width="{{PW}}" height="{{PH}}" fill="none" stroke="#2a2a2a" stroke-width="3"/>
+  <g transform="translate(0 {{PB}})" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, PingFang SC, Microsoft YaHei, sans-serif">
+    <text x="{{CX}}" y="66" font-size="25" font-weight="600" letter-spacing="5" fill="#ededed">{{camera}}</text>
+    <text x="{{CX}}" y="104" font-size="19" letter-spacing="1.5" fill="#8f8f8f">{{params}}</text>
+    <text x="{{CX}}" y="142" font-size="18" font-style="italic" fill="#c8a96a">{{signature}}</text>
+  </g>
+</svg>

@@ -284,6 +284,74 @@ pub struct ErrorReport {
     pub detail: Option<serde_json::Value>,
 }
 
+// ---------------------------------------------------------------------------
+// Export pipeline (R channel, RFC §2.1 export_*, §4)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MasterDisposition {
+    Keep,
+    DeleteAfterSuccess,
+}
+
+/// Photo metadata read from the catalog, not from the master's EXIF
+/// (the export preset may strip metadata).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct ExportPhotoMeta {
+    pub local_id: i64,
+    pub file_name: String,
+    #[serde(default)]
+    pub capture_time: Option<String>,
+    #[serde(default)]
+    pub make: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub lens: Option<String>,
+    #[serde(default)]
+    pub focal_length_mm: Option<f64>,
+    #[serde(default)]
+    pub f_number: Option<f64>,
+    #[serde(default)]
+    pub exposure_time_s: Option<f64>,
+    #[serde(default)]
+    pub iso: Option<i64>,
+    #[serde(default)]
+    pub rating: Option<i64>,
+    #[serde(default)]
+    pub title: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ExportBegin {
+    pub export_session_id: String,
+    pub preset_id: String,
+    pub count: u32,
+    pub master_disposition: MasterDisposition,
+    #[serde(default)]
+    pub reimport_enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ExportTrigger {
+    pub export_session_id: String,
+    pub index: u32,
+    pub master_path: String,
+    pub master_size: u64,
+    /// Cocoa timestamp from LrFileUtils, only compared for equality.
+    pub master_mtime: f64,
+    pub photo: ExportPhotoMeta,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ExportEnd {
+    pub export_session_id: String,
+    pub rendered: u32,
+    pub failed: u32,
+    pub cancelled: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

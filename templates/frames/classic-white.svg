@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="{{W}}" height="{{H}}" viewBox="0 0 {{VW}} {{VH}}"
+     data-lr-name="经典白边 Classic White" data-lr-pad="28 28 122 28">
+  <rect width="{{VW}}" height="{{VH}}" fill="#ffffff"/>
+  <g transform="translate(0 {{PB}})" font-family="Helvetica Neue, Helvetica, Arial, PingFang SC, Microsoft YaHei, sans-serif">
+    <text x="{{PX}}" y="54" font-size="27" font-weight="700" fill="#161616">{{camera}}</text>
+    <text x="{{PX}}" y="88" font-size="19" fill="#8a8a8a">{{lens}}</text>
+    <text x="{{PR}}" y="54" font-size="27" font-weight="700" fill="#161616" text-anchor="end">{{params}}</text>
+    <text x="{{PR}}" y="88" font-size="19" fill="#8a8a8a" text-anchor="end">{{sig_or_date}}</text>
+  </g>
+</svg>

@@ -3,6 +3,7 @@
 pub mod commands;
 pub mod cull;
 pub mod ipc;
+pub mod pipeline;
 pub mod plugin_manager;
 pub mod raw_preview;
 pub mod sync;
@@ -178,6 +179,25 @@ fn preview_protocol(app: &tauri::AppHandle, request: tauri::http::Request<Vec<u8
     }
 }
 
+/// System notification when an export session is finished (SPEC module D).
+fn notify_export_finished(app: &tauri::AppHandle, s: &pipeline::jobs::SessionSummary) {
+    use tauri_plugin_notification::NotificationExt;
+    let zh = is_chinese();
+    let title = if zh { format!("导出完成 · {}", s.preset_name) } else { format!("Export finished · {}", s.preset_name) };
+    let mut body = if zh {
+        format!("{} 张照片，生成 {} 个文件", s.photos, s.outputs_done)
+    } else {
+        format!("{} photos, {} files", s.photos, s.outputs_done)
+    };
+    if s.outputs_failed > 0 {
+        body.push_str(&if zh { format!("，{} 个失败", s.outputs_failed) } else { format!(", {} failed", s.outputs_failed) });
+    }
+    body.push_str(if zh { "。在 LighterRoom 的「导出管道」里打开文件夹。" } else { ". Open the folder from Export Pipelines." });
+    if let Err(e) = app.notification().builder().title(title).body(body).show() {
+        tracing::warn!("notification failed: {e}");
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tracing_subscriber::fmt()
@@ -188,6 +208,7 @@ pub fn run() {
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .register_asynchronous_uri_scheme_protocol("lrpreview", |ctx, request, responder| {
             preview_protocol(ctx.app_handle(), request, responder)
         })
@@ -237,7 +258,33 @@ pub fn run() {
             let watching = watching_folders(&watch.list());
             // Cull (M3): marks in ~/.lighterroom/cull, 768 MB of display JPEGs.
             let cull = std::sync::Arc::new(cull::CullManager::new(runtime_dir.join("cull"), 768 << 20));
-            app.manage(AppState { bridge, watch, cull, bundled_plugin: bundled });
+            // Export pipeline (M4): presets, frame templates, job journals.
+            let presets = std::sync::Arc::new(pipeline::preset::PresetStore::open(runtime_dir.join("pipelines.json")));
+            let frames = std::sync::Arc::new(pipeline::frame::FrameLibrary::new(runtime_dir.join("frames")));
+            let export = pipeline::jobs::ExportManager::open(runtime_dir.join("jobs"), presets, frames);
+            bridge.set_export_handler(std::sync::Arc::new(export.clone()));
+            let mut export_events = export.subscribe();
+            let emitter = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    match export_events.recv().await {
+                        Ok(ev) => {
+                            if let pipeline::jobs::ExportEvent::Finished { summary } = &ev {
+                                notify_export_finished(&emitter, summary);
+                            }
+                            let _ = emitter.emit("export-event", ev);
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(_) => break,
+                    }
+                }
+            });
+            let idle = export.clone();
+            std::thread::Builder::new().name("export-timeout".into()).spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_secs(30));
+                idle.expire_idle(pipeline::jobs::SESSION_TIMEOUT);
+            })?;
+            app.manage(AppState { bridge, watch, cull, export, bundled_plugin: bundled });
             build_tray(app, &watching)?;
             Ok(())
         })
@@ -262,6 +309,15 @@ pub fn run() {
             commands::cull_set_mark,
             commands::cull_focus,
             commands::cull_send,
+            commands::export_presets,
+            commands::export_save_presets,
+            commands::export_frames,
+            commands::export_import_frame,
+            commands::export_sessions,
+            commands::export_journal,
+            commands::export_trash_master,
+            commands::export_preview,
+            commands::reveal_folder,
         ])
         .build(tauri::generate_context!())
         .expect("error while building LighterRoom");

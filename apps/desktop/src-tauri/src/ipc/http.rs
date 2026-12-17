@@ -1,13 +1,15 @@
 //! Return channel R: local HTTP server for LrHttp.post (RFC-0001 §1.1, §2.2).
 
-use super::protocol::{Ack, Envelope, ErrorReport, Heartbeat, HeartbeatResponse, PROTOCOL_VERSION};
-use super::Bridge;
+use super::protocol::{
+    Ack, Envelope, ErrorReport, ExportBegin, ExportEnd, ExportTrigger, Heartbeat, HeartbeatResponse, PROTOCOL_VERSION,
+};
+use super::{Bridge, ExportRejection};
 use axum::body::Bytes;
 use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::de::DeserializeOwned;
 use subtle::ConstantTimeEq;
@@ -19,6 +21,10 @@ pub(crate) fn router(bridge: Bridge) -> Router {
         .route("/v1/heartbeat", post(heartbeat))
         .route("/v1/ack", post(ack))
         .route("/v1/error", post(error))
+        .route("/v1/presets", get(presets))
+        .route("/v1/export/begin", post(export_begin))
+        .route("/v1/export/trigger", post(export_trigger))
+        .route("/v1/export/end", post(export_end))
         .layer(middleware::from_fn_with_state(bridge.clone(), guard))
         .with_state(bridge)
 }
@@ -110,4 +116,56 @@ async fn error(State(bridge): State<Bridge>, body: Bytes) -> Response {
     };
     bridge.on_error(env.reply_to.as_deref(), env.payload);
     Json(serde_json::json!({ "ok": true })).into_response()
+}
+
+fn rejection(r: ExportRejection) -> Response {
+    let status = StatusCode::from_u16(r.status).unwrap_or(StatusCode::UNPROCESSABLE_ENTITY);
+    (status, Json(serde_json::json!({ "ok": false, "message": r.message }))).into_response()
+}
+
+fn no_pipeline() -> Response {
+    (StatusCode::SERVICE_UNAVAILABLE, "export pipeline not ready").into_response()
+}
+
+async fn presets(State(bridge): State<Bridge>) -> Response {
+    match bridge.export_handler() {
+        Some(h) => Json(h.presets()).into_response(),
+        None => no_pipeline(),
+    }
+}
+
+async fn export_begin(State(bridge): State<Bridge>, body: Bytes) -> Response {
+    let env = match parse::<ExportBegin>(&body, "export_begin") {
+        Ok(e) => e,
+        Err(r) => return r,
+    };
+    let Some(h) = bridge.export_handler() else { return no_pipeline() };
+    match h.begin(env.payload) {
+        Ok(()) => Json(serde_json::json!({ "ok": true })).into_response(),
+        Err(r) => rejection(r),
+    }
+}
+
+async fn export_trigger(State(bridge): State<Bridge>, body: Bytes) -> Response {
+    let env = match parse::<ExportTrigger>(&body, "export_pipeline_trigger") {
+        Ok(e) => e,
+        Err(r) => return r,
+    };
+    let Some(h) = bridge.export_handler() else { return no_pipeline() };
+    match h.trigger(env.payload) {
+        Ok(job_id) => (StatusCode::ACCEPTED, Json(serde_json::json!({ "job_id": job_id }))).into_response(),
+        Err(r) => rejection(r),
+    }
+}
+
+async fn export_end(State(bridge): State<Bridge>, body: Bytes) -> Response {
+    let env = match parse::<ExportEnd>(&body, "export_end") {
+        Ok(e) => e,
+        Err(r) => return r,
+    };
+    let Some(h) = bridge.export_handler() else { return no_pipeline() };
+    match h.end(env.payload) {
+        Ok(()) => Json(serde_json::json!({ "ok": true })).into_response(),
+        Err(r) => rejection(r),
+    }
 }

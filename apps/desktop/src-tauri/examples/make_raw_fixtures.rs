@@ -23,7 +23,7 @@ fn image(w: u32, h: u32, seed: u32) -> Vec<u8> {
                 90.0 + 100.0 * (1.0 - fx) * fy,
             ];
             // a frame number bar so images are visibly different
-            let bar = ((xx / (w / 40)) as u32) < (seed % 40) && y < h / 12;
+            let bar = (xx / (w / 40)) < (seed % 40) && y < h / 12;
             for c in 0..3 {
                 let v = if bar { 235.0 } else { base[c] } as i32 + n;
                 px[i + c] = v.clamp(0, 255) as u8;

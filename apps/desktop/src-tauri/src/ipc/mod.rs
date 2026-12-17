@@ -10,13 +10,13 @@ pub mod protocol;
 pub mod runtime;
 pub mod socket;
 
-use protocol::{Ack, Command, Envelope, ErrorReport, Heartbeat};
+use protocol::{Ack, Command, Envelope, ErrorReport, ExportBegin, ExportEnd, ExportTrigger, Heartbeat};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, mpsc, oneshot};
 
@@ -24,6 +24,24 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 pub const OFFLINE_AFTER: Duration = Duration::from_secs(15);
 /// Max commands carried by one heartbeat response.
 const FALLBACK_PER_HEARTBEAT: usize = 4;
+
+/// A rejected export request: HTTP status and message.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExportRejection {
+    pub status: u16,
+    pub message: String,
+}
+
+/// Receives the export pipeline messages (RFC §4). Implemented by
+/// `crate::pipeline`, kept as a trait so this module stays Tauri-free.
+pub trait ExportHandler: Send + Sync {
+    /// `GET /v1/presets`: what the LrC export dialog offers.
+    fn presets(&self) -> Value;
+    fn begin(&self, begin: ExportBegin) -> Result<(), ExportRejection>;
+    /// Returns the job id for the 202 response.
+    fn trigger(&self, trigger: ExportTrigger) -> Result<String, ExportRejection>;
+    fn end(&self, end: ExportEnd) -> Result<(), ExportRejection>;
+}
 
 #[derive(Debug, Clone)]
 pub struct BridgeConfig {
@@ -101,6 +119,7 @@ pub(crate) struct Inner {
     outbox: mpsc::UnboundedSender<Envelope<Value>>,
     /// Set when the socket connection should be dropped and re-opened.
     reconnect_socket: AtomicBool,
+    export: OnceLock<Arc<dyn ExportHandler>>,
 }
 
 #[derive(Clone)]
@@ -131,6 +150,7 @@ impl Bridge {
             events,
             outbox,
             reconnect_socket: AtomicBool::new(false),
+            export: OnceLock::new(),
         });
         let bridge = Bridge { inner };
 
@@ -151,6 +171,15 @@ impl Bridge {
 
     pub fn bundled_plugin_version(&self) -> Option<&str> {
         self.inner.config.bundled_plugin_version.as_deref()
+    }
+
+    /// Connect the export pipeline. Until then the export routes answer 503.
+    pub fn set_export_handler(&self, handler: Arc<dyn ExportHandler>) {
+        let _ = self.inner.export.set(handler);
+    }
+
+    pub(crate) fn export_handler(&self) -> Option<Arc<dyn ExportHandler>> {
+        self.inner.export.get().cloned()
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<BridgeEvent> {
