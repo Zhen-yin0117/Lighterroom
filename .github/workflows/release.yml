@@ -1,0 +1,80 @@
+# Push a tag like v0.3.0 to build the installers and attach them to a draft
+# GitHub release: a universal macOS .dmg (Apple Silicon + Intel) and Windows
+# .msi / .exe. Check the draft, then publish it by hand.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS universal
+            os: macos-latest
+            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
+            args: --target universal-apple-darwin
+          - name: Windows
+            os: windows-latest
+            rust-targets: ""
+            args: ""
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust-targets }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+
+      - name: Install front-end packages
+        working-directory: apps/desktop
+        run: npm ci
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: apps/desktop
+          tagName: v__VERSION__
+          releaseName: LighterRoom v__VERSION__
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }}
+          releaseBody: |
+            ## 下载 / Download
+
+            - macOS（Apple Silicon 和 Intel 通用）：`.dmg`
+            - Windows：`.msi` 或 `-setup.exe`
+
+            需要 Lightroom Classic 12 或更新版本。安装后在「设置与诊断」里点「安装插件」，然后重启 Lightroom Classic。
+            Requires Lightroom Classic 12 or later. After installing, click "Install plug-in" under Settings & Diagnostics, then restart Lightroom Classic.
+
+            ### macOS 提示「已损坏」/ "damaged" on macOS
+
+            应用没有苹果开发者签名。把它拖进「应用程序」后，在终端运行：
+            The app is not signed with an Apple developer certificate. After moving it to Applications, run in Terminal:
+
+            ```bash
+            xattr -cr /Applications/LighterRoom.app
+            ```
+
+            LighterRoom 与 Adobe 无关。Adobe 和 Lightroom 是 Adobe Inc. 的商标。软件按「现状」提供，不作任何担保。
+            LighterRoom is not affiliated with Adobe. Adobe and Lightroom are trademarks of Adobe Inc. Provided "as is", without warranty.

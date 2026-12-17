@@ -20,3 +20,5 @@
 "$$$/LighterRoom/Filter/OfflineTitle=LighterRoom 未运行"
 "$$$/LighterRoom/Filter/OfflineBody=这次只做了普通导出。启动 LighterRoom 后重新导出即可运行管道。"
 "$$$/LighterRoom/Filter/RejectedTitle=管道没有启动"
+"$$$/LighterRoom/Status/Online=在线"
+"$$$/LighterRoom/Status/Offline=离线"

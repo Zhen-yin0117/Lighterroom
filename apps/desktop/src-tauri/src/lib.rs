@@ -2,7 +2,9 @@
 
 pub mod commands;
 pub mod cull;
+pub mod diag;
 pub mod ipc;
+pub mod lang;
 pub mod pipeline;
 pub mod plugin_manager;
 pub mod raw_preview;
@@ -32,7 +34,7 @@ fn bundled_plugin_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
 }
 
 fn is_chinese() -> bool {
-    sys_locale::get_locale().map(|l| l.to_lowercase().starts_with("zh")).unwrap_or(false)
+    lang::is_chinese()
 }
 
 fn toggle_window(app: &tauri::AppHandle, label: &str) {
@@ -75,11 +77,11 @@ fn tray_menu<R: tauri::Runtime, M: Manager<R>>(app: &M, watching: &[String]) -> 
     Menu::with_items(app, &items)
 }
 
-fn watching_folders(sessions: &[watcher::session::SessionView]) -> Vec<String> {
+pub(crate) fn watching_folders(sessions: &[watcher::session::SessionView]) -> Vec<String> {
     sessions.iter().filter(|s| s.enabled).map(|s| s.folder.clone()).collect()
 }
 
-fn refresh_tray(app: &tauri::AppHandle, watching: &[String]) {
+pub(crate) fn refresh_tray(app: &tauri::AppHandle, watching: &[String]) {
     let Some(tray) = app.tray_by_id("main") else { return };
     if let Ok(menu) = tray_menu(app, watching) {
         let _ = tray.set_menu(Some(menu));
@@ -200,11 +202,12 @@ fn notify_export_finished(app: &tauri::AppHandle, s: &pipeline::jobs::SessionSum
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "lighterroom=info".into()),
-        )
-        .init();
+    let runtime = ipc::runtime::default_dir();
+    diag::init_logging(runtime.as_deref());
+    if let Some(dir) = &runtime {
+        lang::load(dir);
+    }
+    tracing::info!("LighterRoom {} starting", env!("CARGO_PKG_VERSION"));
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -284,7 +287,7 @@ pub fn run() {
                 std::thread::sleep(std::time::Duration::from_secs(30));
                 idle.expire_idle(pipeline::jobs::SESSION_TIMEOUT);
             })?;
-            app.manage(AppState { bridge, watch, cull, export, bundled_plugin: bundled });
+            app.manage(AppState { bridge, watch, cull, export, bundled_plugin: bundled, runtime_dir: runtime_dir.clone() });
             build_tray(app, &watching)?;
             Ok(())
         })
@@ -317,6 +320,9 @@ pub fn run() {
             commands::export_journal,
             commands::export_trash_master,
             commands::export_preview,
+            commands::get_language,
+            commands::set_language,
+            commands::export_diagnostics,
             commands::reveal_folder,
         ])
         .build(tauri::generate_context!())

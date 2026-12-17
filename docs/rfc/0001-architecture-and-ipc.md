@@ -1,7 +1,7 @@
 # RFC-0001：LighterRoom 架构与 IPC 协议定稿（Step 0）
 
 - 状态：**Accepted**（2026-12-17 确认，R1–R3 均采纳建议方案；进入 M1）
-- 对应 SPEC：README.md 第 4、5、6 节
+- 对应 SPEC：docs/SPEC.md 第 4、5、6 节
 - 范围：IPC 精确 Schema、通道生命周期与目录事务时序、`raw_preview` 字节级解析策略、导出管道临时文件清理、实现前风险
 
 > 本 RFC 中所有 LrC SDK 调用均来自官方 Lua SDK。标注 **【实测】** 的条目是 SDK 文档没有写清行为的地方，M1/M4 必须在真机 LrC 上验证后再定稿，不能靠假设。

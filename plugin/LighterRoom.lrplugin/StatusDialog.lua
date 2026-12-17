@@ -19,7 +19,7 @@ end
 local lines = {
 	LOC("$$$/LighterRoom/Status/Bridge=Bridge running: ^1", tostring(State.running)),
 	LOC("$$$/LighterRoom/Status/Socket=Command socket: ^1 (port ^2)", State.socketState, tostring(State.socketPort or "-")),
-	LOC("$$$/LighterRoom/Status/Desktop=Desktop companion: ^1 ^2", State.desktopOnline and "online" or "offline", State.desktopVersion or ""),
+	LOC("$$$/LighterRoom/Status/Desktop=Desktop companion: ^1 ^2", State.desktopOnline and LOC "$$$/LighterRoom/Status/Online=online" or LOC "$$$/LighterRoom/Status/Offline=offline", State.desktopVersion or ""),
 	LOC("$$$/LighterRoom/Status/Heartbeat=Last heartbeat: ^1", ago(State.lastHeartbeatOk)),
 	LOC("$$$/LighterRoom/Status/Queue=Queued commands: ^1", tostring(#State.queue)),
 	"",

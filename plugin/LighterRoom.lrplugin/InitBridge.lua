@@ -35,7 +35,7 @@ local HEARTBEAT_OFFLINE = 15
 local WAKE_GAP = 30 -- a tick gap this long means the system was asleep
 local MAX_BACKOFF = 8
 
-local PLUGIN_VERSION = "0.2.0"
+local PLUGIN_VERSION = "0.3.0"
 
 local function catalogName()
 	local ok, name = LrTasks.pcall(function()

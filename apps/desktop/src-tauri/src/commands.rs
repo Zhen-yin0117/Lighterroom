@@ -21,6 +21,8 @@ pub struct AppState {
     pub export: ExportManager,
     /// The plug-in folder shipped with this build.
     pub bundled_plugin: Option<PathBuf>,
+    /// `~/.lighterroom`.
+    pub runtime_dir: PathBuf,
 }
 
 #[derive(Serialize)]
@@ -40,6 +42,10 @@ fn installed_version() -> Option<String> {
 
 #[tauri::command]
 pub async fn get_status(state: State<'_, AppState>) -> Result<StatusDto, String> {
+    Ok(status_dto(&state).await)
+}
+
+async fn status_dto(state: &AppState) -> StatusDto {
     let link = state.bridge.status();
     let installed = installed_version();
     let bundled = state.bridge.bundled_plugin_version().map(str::to_string);
@@ -51,13 +57,53 @@ pub async fn get_status(state: State<'_, AppState>) -> Result<StatusDto, String>
         online_version: online_version.as_deref(),
         lrc_running: running,
     });
-    Ok(StatusDto {
+    StatusDto {
         link,
         plugin,
         bundled_version: bundled,
         installed_version: installed,
         modules_dir: plugin_manager::modules_dir().map(|p| p.display().to_string()),
+    }
+}
+
+#[tauri::command]
+pub fn get_language() -> crate::lang::Language {
+    crate::lang::current()
+}
+
+/// Saves the interface language and rebuilds the tray menu in it.
+#[tauri::command]
+pub fn set_language(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    language: crate::lang::Language,
+) -> Result<(), String> {
+    crate::lang::save(&state.runtime_dir, language).map_err(|e| e.to_string())?;
+    let watching = crate::watching_folders(&state.watch.list());
+    crate::refresh_tray(&app, &watching);
+    Ok(())
+}
+
+#[derive(Serialize)]
+pub struct DiagnosticsWritten {
+    pub path: String,
+    pub files: Vec<String>,
+}
+
+/// Writes the redacted diagnostics ZIP to `path` (chosen in a save dialog).
+#[tauri::command]
+pub async fn export_diagnostics(state: State<'_, AppState>, path: String) -> Result<DiagnosticsWritten, String> {
+    let status = serde_json::to_value(status_dto(&state).await).unwrap_or_default();
+    let dir = state.runtime_dir.clone();
+    let out = PathBuf::from(&path);
+    let files = tauri::async_runtime::spawn_blocking(move || {
+        crate::diag::write_bundle(&out, &dir, status, &mut crate::diag::Redactor::for_this_machine())
     })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    tracing::info!("diagnostics written ({} files)", files.len());
+    Ok(DiagnosticsWritten { path, files })
 }
 
 #[derive(Serialize)]

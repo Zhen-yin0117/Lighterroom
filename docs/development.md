@@ -136,3 +136,28 @@ cargo run --release --example frame_probe -- <照片>             # 按默认管
 - 完成通知不能点击跳转；在「最近导出」里点「打开文件夹」。
 - 社媒输出默认不保留 EXIF（可按路勾选）。
 - LrC 15.2.1 下插件有时不在启动时初始化，而在第一次用到时才启动；导出不受影响。
+
+## 开源发布打磨（M5）
+
+- 界面语言：「设置与诊断」里可选「跟随系统 / 中文 / English」。网页端存在 localStorage，Rust 端存在 `~/.lighterroom/ui.json`，托盘菜单和通知跟着变；切换后所有窗口重新载入，停在原来的标签页。LrC 插件里的文字跟随 Lightroom Classic 自己的语言（`TranslatedStrings_zh_cn.txt`）。色标名称不跟界面语言走，因为必须和 LrC 里的色标集一致。
+- 日志：App 日志写到 `~/.lighterroom/desktop.log`（超过 2 MB 换到 `.log.1`），Rust panic 连同 backtrace 一起记录。
+- 诊断包：「导出诊断包…」生成 ZIP，含 `summary.json`（App / 插件 / LrC 版本、连接状态、系统版本）、App 日志、插件日志、LrC 插件日志、`runtime.json`（去掉令牌）、监听会话、管道配置和最近 10 次导出记录。打包时把家目录换成 `~`、用户名换成 `<user>`、照片文件名换成 `photo-N`（同一文件名在包内对应同一个编号）。
+- CI：`.github/workflows/ci.yml`，每次推送在 macOS 上跑 clippy 和全部测试，在 Windows 上跑 clippy 和编译。
+- 发布：`.github/workflows/release.yml`。先把版本号同步改好（`Info.lua`、`InitBridge.lua`、`Cargo.toml`、`tauri.conf.json`、`package.json`，测试会检查前三者一致），再推送 `v<版本>` 标签。工作流生成 macOS 通用 `.dmg` 和 Windows `.msi` / `.exe`，放进一个草稿 Release，确认后手动发布。
+
+```bash
+git tag v0.3.0
+git push origin v0.3.0
+```
+
+### M5 实测（2026-12-18）
+
+- 切换 English / 中文 / 跟随系统：界面立即换语言，重启 App 后保持；`ui.json` 同步更新。
+- 导出诊断包：11 个文件，约 30 KB。检查解压内容：不含本机用户名、照片文件名和令牌；日志里的路径显示为 `~/Pictures/…/photo-1.jpg`。
+- App 检测到插件 0.2.0 → 0.3.0，点「更新插件」后已安装 0.3.0。
+
+### 与 SPEC 的偏差（M5）
+
+- 仓库首页 README 改为面向用户的中文功能介绍，英文版是 `README_EN.md`（SPEC 写的是 `README.md` / `README_CN.md`）；SPEC 本身移到 `docs/SPEC.md`。
+- 托盘菜单的语言切换在重建菜单时生效，没有单独实测托盘菜单的显示。
+- Windows 版只在 CI 上编译，没有在真机上跑过；安装包没有代码签名。

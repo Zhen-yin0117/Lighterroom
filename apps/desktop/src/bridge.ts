@@ -50,7 +50,10 @@ export interface Ack {
 
 export type Outcome =
   | { outcome: "acked"; ack: Ack }
-  | { outcome: "failed"; error: { code: string; message: string; retryable: boolean } }
+  | {
+      outcome: "failed";
+      error: { code: string; message: string; retryable: boolean };
+    }
   | { outcome: "timed_out" };
 
 export type BridgeEvent =
@@ -68,7 +71,10 @@ export interface SyncStarted {
   command_ids: string[];
 }
 
-export type SyncError = { code: "no_supported_images" | "not_found" | "non_utf8_path" | "io"; detail?: string };
+export type SyncError = {
+  code: "no_supported_images" | "not_found" | "non_utf8_path" | "io";
+  detail?: string;
+};
 
 export const api = {
   status: () => invoke<Status>("get_status"),
@@ -76,6 +82,11 @@ export const api = {
   ping: () => invoke<number>("ping_plugin"),
   installPlugin: () => invoke<string>("install_plugin"),
   revealModules: () => invoke<void>("reveal_modules_dir"),
+  setLanguage: (language: "system" | "en" | "zh") =>
+    invoke<void>("set_language", { language }),
+  exportDiagnostics: (path: string) =>
+    invoke<{ path: string; files: string[] }>("export_diagnostics", { path }),
+  revealFolder: (path: string) => invoke<void>("reveal_folder", { path }),
 };
 
 export function onBridgeEvent(cb: (e: BridgeEvent) => void): () => void {
@@ -95,7 +106,10 @@ export function onBridgeEvent(cb: (e: BridgeEvent) => void): () => void {
 export function useStatus(): [Status | null, () => void] {
   const [status, setStatus] = useState<Status | null>(null);
   const refresh = () => {
-    api.status().then(setStatus).catch(() => {});
+    api
+      .status()
+      .then(setStatus)
+      .catch(() => {});
   };
   useEffect(() => {
     refresh();
