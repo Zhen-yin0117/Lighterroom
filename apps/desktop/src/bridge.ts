@@ -11,6 +11,7 @@ export interface Heartbeat {
   socket_port: number;
   socket_state: "listening" | "connected" | "rebinding";
   platform: "mac" | "win";
+  ui_language?: string | null;
 }
 
 export interface LinkStatus {
@@ -41,6 +42,7 @@ export interface Ack {
   elapsed_ms: number;
   imported?: number;
   skipped_existing?: number;
+  metadata_written?: number;
   failed: { path: string; code: string }[];
   folder_locked?: boolean;
   module?: "library" | "develop" | null;

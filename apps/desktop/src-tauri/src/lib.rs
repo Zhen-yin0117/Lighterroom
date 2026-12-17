@@ -1,8 +1,10 @@
 //! LighterRoom desktop companion.
 
 pub mod commands;
+pub mod cull;
 pub mod ipc;
 pub mod plugin_manager;
+pub mod raw_preview;
 pub mod sync;
 pub mod watcher;
 
@@ -104,6 +106,78 @@ fn build_tray(app: &tauri::App, watching: &[String]) -> tauri::Result<()> {
     Ok(())
 }
 
+/// `lrpreview://localhost/<session>/<index>/<variant>[?pf=1]`, variant is
+/// `thumb`, `full` or `fit-<edge>`. Current images render at once on a
+/// blocking thread; read-ahead and thumbnails go to the bounded preview pool
+/// and read-ahead that the cursor has moved away from is dropped (RFC §5.4).
+fn preview_protocol(app: &tauri::AppHandle, request: tauri::http::Request<Vec<u8>>, responder: tauri::UriSchemeResponder) {
+    use raw_preview::render::Variant;
+    use tauri::http::{header, Response, StatusCode};
+
+    fn reply(status: StatusCode, content_type: &str, extra: Option<(&str, String)>, body: Vec<u8>) -> Response<Vec<u8>> {
+        let mut b = Response::builder()
+            .status(status)
+            .header(header::CONTENT_TYPE, content_type)
+            .header(header::CACHE_CONTROL, "no-store")
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .header(header::ACCESS_CONTROL_EXPOSE_HEADERS, "x-lr-meta, x-lr-error");
+        if let Some((k, v)) = extra {
+            b = b.header(k, v);
+        }
+        b.body(body).expect("valid response")
+    }
+    fn error(status: StatusCode, code: &str) -> Response<Vec<u8>> {
+        reply(status, "text/plain", Some(("x-lr-error", code.to_string())), code.as_bytes().to_vec())
+    }
+
+    let Some(state) = app.try_state::<AppState>() else {
+        return responder.respond(error(StatusCode::SERVICE_UNAVAILABLE, "starting"));
+    };
+    let cull = state.cull.clone();
+    let parts: Vec<&str> = request.uri().path().trim_matches('/').split('/').collect();
+    let parsed = match parts.as_slice() {
+        [s, i, v] => {
+            let variant = match *v {
+                "thumb" => Some(Variant::Thumb),
+                "full" => Some(Variant::Full),
+                v => v.strip_prefix("fit-").and_then(|e| e.parse::<u32>().ok()).map(|e| Variant::Fit(e.clamp(256, 8192))),
+            };
+            s.parse::<u32>().ok().zip(i.parse::<usize>().ok()).zip(variant)
+        }
+        _ => None,
+    };
+    let Some(((session, index), variant)) = parsed else {
+        return responder.respond(error(StatusCode::BAD_REQUEST, "bad_request"));
+    };
+    let prefetch = request.uri().query().is_some_and(|q| q.split('&').any(|kv| kv == "pf=1"));
+
+    let work = move |cull: &cull::CullManager| -> Response<Vec<u8>> {
+        if prefetch && cull.is_stale(session, index) {
+            return error(StatusCode::CONFLICT, "stale");
+        }
+        let Some(key) = cull.key(session, index, variant) else {
+            return error(StatusCode::NOT_FOUND, "not_found");
+        };
+        match cull.cache.get(&key).as_ref() {
+            Ok(r) => reply(
+                StatusCode::OK,
+                "image/jpeg",
+                Some(("x-lr-meta", serde_json::to_string(r).unwrap_or_default())),
+                r.jpeg.clone(),
+            ),
+            Err(e) => error(StatusCode::UNPROCESSABLE_ENTITY, e.code()),
+        }
+    };
+
+    if prefetch || variant == Variant::Thumb {
+        let c = cull.clone();
+        cull.cache.spawn(move |_| responder.respond(work(&c)));
+    } else {
+        cull.set_focus(session, index);
+        tauri::async_runtime::spawn_blocking(move || responder.respond(work(&cull)));
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tracing_subscriber::fmt()
@@ -114,6 +188,9 @@ pub fn run() {
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .register_asynchronous_uri_scheme_protocol("lrpreview", |ctx, request, responder| {
+            preview_protocol(ctx.app_handle(), request, responder)
+        })
         .setup(|app| {
             let handle = app.handle().clone();
             let bundled = bundled_plugin_dir(&handle);
@@ -158,7 +235,9 @@ pub fn run() {
             });
 
             let watching = watching_folders(&watch.list());
-            app.manage(AppState { bridge, watch, bundled_plugin: bundled });
+            // Cull (M3): marks in ~/.lighterroom/cull, 768 MB of display JPEGs.
+            let cull = std::sync::Arc::new(cull::CullManager::new(runtime_dir.join("cull"), 768 << 20));
+            app.manage(AppState { bridge, watch, cull, bundled_plugin: bundled });
             build_tray(app, &watching)?;
             Ok(())
         })
@@ -179,6 +258,10 @@ pub fn run() {
             commands::add_watch_session,
             commands::set_watch_enabled,
             commands::remove_watch_session,
+            commands::cull_open,
+            commands::cull_set_mark,
+            commands::cull_focus,
+            commands::cull_send,
         ])
         .build(tauri::generate_context!())
         .expect("error while building LighterRoom");

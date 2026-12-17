@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api, type Status } from "../bridge";
+import { defaultLabelNames, LABEL_COLORS, loadLabelNames, saveLabelNames } from "../cull";
 import { t, type I18nKey } from "../i18n";
 
 function Row({ label, value }: { label: string; value: string }) {
@@ -22,6 +23,38 @@ const Button = (p: React.ButtonHTMLAttributes<HTMLButtonElement> & { primary?: b
     />
   );
 };
+
+function LabelNames({ lrcLanguage }: { lrcLanguage?: string | null }) {
+  const [names, setNames] = useState(() => loadLabelNames(lrcLanguage));
+  const update = (next: string[]) => {
+    setNames(next);
+    saveLabelNames(next);
+  };
+  return (
+    <section className="rounded-lg border border-ink-800 bg-ink-850 px-5 py-4">
+      <div className="flex items-center justify-between">
+        <h2 className="text-sm text-fog-100">{t("settings.labels")}</h2>
+        <button onClick={() => update(defaultLabelNames(lrcLanguage))} className="text-xs text-fog-500 hover:text-fog-100">
+          {t("settings.labelsReset")}
+        </button>
+      </div>
+      <p className="mt-1 text-xs leading-relaxed text-fog-500">{t("settings.labelsHelp")}</p>
+      <div className="mt-3 grid grid-cols-5 gap-2">
+        {names.map((n, i) => (
+          <label key={i} className="flex items-center gap-1.5 rounded-md border border-ink-700 bg-ink-900 px-2 py-1">
+            <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: LABEL_COLORS[i] }} />
+            {i < 4 && <span className="text-[10px] text-fog-500">{i + 6}</span>}
+            <input
+              value={n}
+              onChange={(e) => update(names.map((x, j) => (j === i ? e.target.value : x)))}
+              className="min-w-0 flex-1 bg-transparent text-sm text-fog-100 outline-none"
+            />
+          </label>
+        ))}
+      </div>
+    </section>
+  );
+}
 
 export function Settings({ status, refresh }: { status: Status | null; refresh: () => void }) {
   const [note, setNote] = useState<string | null>(null);
@@ -113,6 +146,8 @@ export function Settings({ status, refresh }: { status: Status | null; refresh: 
           }
         />
       </section>
+
+      <LabelNames lrcLanguage={hb?.ui_language} />
     </div>
   );
 }

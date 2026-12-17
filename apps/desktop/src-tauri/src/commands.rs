@@ -1,5 +1,6 @@
 //! Tauri commands called by the React front end.
 
+use crate::cull::{CullError, CullManager, CullOpened, Mark, SendScope};
 use crate::ipc::protocol::Command;
 use crate::ipc::{Bridge, CommandOutcome, LinkStatus};
 use crate::plugin_manager::{self, PluginState};
@@ -13,6 +14,7 @@ use tauri::State;
 pub struct AppState {
     pub bridge: Bridge,
     pub watch: WatchManager,
+    pub cull: std::sync::Arc<CullManager>,
     /// The plug-in folder shipped with this build.
     pub bundled_plugin: Option<PathBuf>,
 }
@@ -128,4 +130,36 @@ pub fn set_watch_enabled(state: State<'_, AppState>, id: String, enabled: bool) 
 #[tauri::command]
 pub fn remove_watch_session(state: State<'_, AppState>, id: String) -> Result<(), WatchError> {
     state.watch.remove(&id)
+}
+
+#[tauri::command]
+pub async fn cull_open(state: State<'_, AppState>, path: String) -> Result<CullOpened, CullError> {
+    let cull = state.cull.clone();
+    tauri::async_runtime::spawn_blocking(move || cull.open(std::path::Path::new(&path)))
+        .await
+        .map_err(|_| CullError::StaleSession)?
+}
+
+#[tauri::command]
+pub fn cull_set_mark(state: State<'_, AppState>, session: u32, name: String, mark: Mark) -> Result<(), CullError> {
+    state.cull.set_mark(session, &name, mark)
+}
+
+#[tauri::command]
+pub fn cull_focus(state: State<'_, AppState>, session: u32, index: usize) {
+    state.cull.set_focus(session, index);
+}
+
+/// Send marks to Lightroom Classic: import + ratings/flags/labels + lock the
+/// folder view, then show the Library grid.
+#[tauri::command]
+pub fn cull_send(
+    state: State<'_, AppState>,
+    session: u32,
+    scope: SendScope,
+    labels: Vec<String>,
+) -> Result<SyncStarted, CullError> {
+    let (group, folder, commands, file_count) = state.cull.plan_send(session, scope, &labels)?;
+    let command_ids = commands.into_iter().map(|c| state.bridge.send(c).0).collect();
+    Ok(SyncStarted { group, folder, file_count, command_ids })
 }

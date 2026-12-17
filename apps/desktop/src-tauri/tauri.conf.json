@@ -37,7 +37,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data: asset:; style-src 'self' 'unsafe-inline'"
+      "csp": "default-src 'self'; img-src 'self' data: blob: asset: lrpreview: http://lrpreview.localhost; connect-src 'self' ipc: http://ipc.localhost lrpreview: http://lrpreview.localhost; style-src 'self' 'unsafe-inline'"
     }
   },
   "bundle": {

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useStatus } from "./bridge";
 import { t, type I18nKey } from "./i18n";
+import { Cull } from "./views/Cull";
 import { Sessions } from "./views/Sessions";
 import { Settings } from "./views/Settings";
 
@@ -8,7 +9,7 @@ type Tab = "sessions" | "cull" | "export" | "settings";
 
 const TABS: { id: Tab; label: I18nKey; milestone?: string }[] = [
   { id: "sessions", label: "nav.sessions" },
-  { id: "cull", label: "nav.cull", milestone: "M3" },
+  { id: "cull", label: "nav.cull" },
   { id: "export", label: "nav.export", milestone: "M4" },
   { id: "settings", label: "nav.settings" },
 ];
@@ -46,6 +47,10 @@ export function App() {
       </nav>
       <main className="min-w-0 flex-1">
         {tab === "sessions" && <Sessions online={online} />}
+        {/* Cull stays mounted so its folder, position and decoded images survive tab switches. */}
+        <div className={tab === "cull" ? "h-full" : "hidden"}>
+          <Cull active={tab === "cull"} status={status} />
+        </div>
         {tab === "settings" && <Settings status={status} refresh={refresh} />}
       </main>
     </div>

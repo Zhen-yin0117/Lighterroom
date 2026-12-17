@@ -71,3 +71,36 @@ cd apps/desktop && npm run check:lua         # 插件 Lua 5.1 语法与全局变
 - 会话会被保存。
 
 稳定检测和防抖的时间边界由 `watcher::stability` 的单元测试覆盖。
+
+## 极速初筛（M3）
+
+- 预览提取：`src-tauri/src/raw_preview/`，纯 Rust，内存映射读取，取容器里最大的可用内嵌 JPEG（只接受 baseline / progressive），方向取自 RAW 容器。
+  - 支持：TIFF 系（ARW、CR2、NEF、DNG、PEF、ORF、RW2 等）、RAF、CR3，以及 JPEG / PNG / WebP 原图。
+  - 内嵌图长边不到 1600 px 时，画面角上显示「低清预览」。
+  - 文件损坏或没有可用预览时显示占位卡，不会崩溃。
+- 缓存：按显示尺寸渲染好的 JPEG 放在 768 MB 的 LRU 里，同一张图同时只渲染一次。预读当前图前 4 张、后 2 张；离当前图超过 6 张的预读请求返回 409 并丢弃。
+- 协议：`lrpreview://localhost/<会话>/<序号>/<thumb|full|fit-N>`，元数据在 `x-lr-meta` 响应头里。
+- 标记存在 `~/.lighterroom/cull/<哈希>.json`，重开同一文件夹会恢复。
+- 送入 LrC 用现有的 `import_with_metadata`：星级和旗标总是精确写入（会覆盖 LrC 里已有的值）；色标只在设置里填了名称时才写。
+
+快捷键：←/→ 翻页，Home/End，0–5 星级，6–9 色标，P 留用，X 排除，U 清除旗标，Space/Z 100% 放大，Enter 送入，I 信息层（含按键到画面耗时），F 全屏，Esc 退出。
+
+开发工具：
+
+```bash
+cargo run --release --example preview_probe -- <文件...>      # 打印每个文件的预览候选和渲染耗时
+cargo run --release --example make_raw_fixtures -- <目录> 100  # 生成 100 个合成 ARW 测速样本
+```
+
+### M3 实测（2026-12-18，LrC 15.2.1，测试目录）
+
+- 100 个合成 6000×4000 ARW：连续翻页 30 张，按键到画面平均 1.8 ms，全部缓存命中（目标 30 ms）。
+- 真实 RAF（4416×2944 内嵌图）：适屏渲染约 53 ms（未命中缓存时），预读会把它挡在按键之前。
+- 12 张 JPEG 打上不同的星级、留用/排除旗标和两个色标后，以「全部（含排除旗标）」送入；直接查测试目录数据库，12 张的星级、旗标、色标全部与初筛一致。
+
+### 与 SPEC 的偏差（M3）
+
+- HEIC 暂不支持，显示占位卡（计划走 macOS ImageIO）。
+- 尚未实现可选的 XMP 边车写入。
+- 缓存存的是显示尺寸的 JPEG，而不是 RGBA 位图，内存占用小得多，解码由 WebView 完成。
+- 真实相机 RAW 只验证过 RAF，其余格式靠合成样本测试。
