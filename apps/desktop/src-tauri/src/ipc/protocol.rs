@@ -15,10 +15,7 @@ pub fn new_id() -> String {
 }
 
 pub fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -123,6 +120,7 @@ fn default_true() -> bool {
 pub enum Command {
     SyncFolder(SyncFolder),
     ImportWithMetadata(ImportWithMetadata),
+    Cancel(Cancel),
     Ping,
 }
 
@@ -131,6 +129,7 @@ impl Command {
         match self {
             Command::SyncFolder(_) => "sync_folder",
             Command::ImportWithMetadata(_) => "import_with_metadata",
+            Command::Cancel(_) => "cancel",
             Command::Ping => "ping",
         }
     }
@@ -139,6 +138,7 @@ impl Command {
         match self {
             Command::SyncFolder(p) => serde_json::to_value(p).expect("serializable"),
             Command::ImportWithMetadata(p) => serde_json::to_value(p).expect("serializable"),
+            Command::Cancel(p) => serde_json::to_value(p).expect("serializable"),
             Command::Ping => serde_json::json!({}),
         }
     }
@@ -208,6 +208,8 @@ pub struct HeartbeatResponse {
 pub enum AckStatus {
     Ok,
     Partial,
+    /// Stopped by a cancel; what was imported before it stays in the catalog.
+    Cancelled,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -254,6 +256,22 @@ pub struct Ack {
     pub module: Option<Module>,
     #[serde(default)]
     pub batch: Option<Batch>,
+    #[serde(default)]
+    pub cancelled: Option<bool>,
+}
+
+/// Import progress of a running command, posted between transactions.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Progress {
+    pub done: u32,
+    pub total: u32,
+}
+
+/// Stops commands: queued ones are dropped, a running one stops after its
+/// current transaction.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Cancel {
+    pub ids: Vec<String>,
 }
 
 /// The Lua JSON encoder writes an empty unmarked table as `{}`. Accept that

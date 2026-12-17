@@ -22,3 +22,5 @@
 "$$$/LighterRoom/Filter/RejectedTitle=管道没有启动"
 "$$$/LighterRoom/Status/Online=在线"
 "$$$/LighterRoom/Status/Offline=离线"
+"$$$/LighterRoom/Import/Progress=LighterRoom：正在导入 ^1 张照片"
+"$$$/LighterRoom/Import/Caption=^1 / ^2"

@@ -46,9 +46,7 @@ pub fn resolve_folder(path: &Path) -> Result<PathBuf, SyncError> {
     if meta.is_dir() {
         Ok(path.to_path_buf())
     } else {
-        path.parent()
-            .map(Path::to_path_buf)
-            .ok_or_else(|| SyncError::NotFound(path.display().to_string()))
+        path.parent().map(Path::to_path_buf).ok_or_else(|| SyncError::NotFound(path.display().to_string()))
     }
 }
 
@@ -64,6 +62,56 @@ pub fn plan(path: &Path, opts: SyncOptions) -> Result<SyncPlan, SyncError> {
         return Err(SyncError::NoSupportedImages(folder));
     }
     Ok(plan_files(folder, files, opts))
+}
+
+/// Plans a drop of several paths. Folders sync whole; photos dropped on
+/// their own import only themselves, one plan per folder they live in.
+/// Paths that are neither are reported back.
+pub fn plan_dropped(paths: &[PathBuf], opts: SyncOptions) -> (Vec<SyncPlan>, Vec<SyncError>) {
+    use std::collections::BTreeMap;
+    let mut plans = Vec::new();
+    let mut errors = Vec::new();
+    let mut folders: Vec<PathBuf> = Vec::new();
+    let mut files_by_folder: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for p in paths {
+        match std::fs::metadata(p) {
+            Err(_) => errors.push(SyncError::NotFound(p.display().to_string())),
+            Ok(m) if m.is_dir() => {
+                if !folders.contains(p) {
+                    folders.push(p.clone());
+                }
+            }
+            Ok(_) => {
+                let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if filter::is_ignored(name) || !filter::is_supported_image(p) {
+                    errors.push(SyncError::NoSupportedImages(p.display().to_string()));
+                    continue;
+                }
+                let (Some(parent), Some(file)) = (p.parent().and_then(Path::to_str), p.to_str()) else {
+                    errors.push(SyncError::NonUtf8Path);
+                    continue;
+                };
+                let list = files_by_folder.entry(filter::normalize_folder(parent)).or_default();
+                if !list.iter().any(|f| f == file) {
+                    list.push(file.to_string());
+                }
+            }
+        }
+    }
+    for folder in &folders {
+        match plan(folder, opts) {
+            Ok(p) => plans.push(p),
+            Err(e) => errors.push(e),
+        }
+    }
+    for (folder, files) in files_by_folder {
+        // The folder was dropped too: its whole-folder plan covers these files.
+        if plans.iter().any(|p| p.folder == folder) {
+            continue;
+        }
+        plans.push(plan_files(folder, files, opts));
+    }
+    (plans, errors)
 }
 
 /// Slice an explicit file list (watch sessions send only the new files).
@@ -110,6 +158,31 @@ pub fn plan_files(folder: String, files: Vec<String>, opts: SyncOptions) -> Sync
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dropped_photos_import_only_themselves() {
+        let dir = tempfile::tempdir().unwrap();
+        let shoot = dir.path().join("Shoot");
+        std::fs::create_dir(&shoot).unwrap();
+        for i in 0..20 {
+            std::fs::write(shoot.join(format!("IMG_{i:02}.jpg")), b"x").unwrap();
+        }
+        std::fs::write(shoot.join("notes.txt"), b"x").unwrap();
+        let picked: Vec<PathBuf> = [3, 7, 11, 7].iter().map(|i| shoot.join(format!("IMG_{i:02}.jpg"))).collect();
+        let (plans, errors) = plan_dropped(&picked, SyncOptions::default());
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(plans.len(), 1, "one job for one folder");
+        assert_eq!(plans[0].file_count, 3, "only the dropped photos, once each");
+
+        // A folder plus files inside it: the folder wins, no second job.
+        let mut mixed = picked.clone();
+        mixed.push(shoot.clone());
+        mixed.push(shoot.join("notes.txt"));
+        let (plans, errors) = plan_dropped(&mixed, SyncOptions::default());
+        assert_eq!(plans.len(), 1);
+        assert_eq!(plans[0].file_count, 20);
+        assert_eq!(errors.len(), 1, "the text file is reported");
+    }
 
     #[test]
     fn slices_large_folders_into_one_group() {

@@ -21,6 +21,7 @@ pub(crate) fn router(bridge: Bridge) -> Router {
         .route("/v1/heartbeat", post(heartbeat))
         .route("/v1/ack", post(ack))
         .route("/v1/error", post(error))
+        .route("/v1/progress", post(progress))
         .route("/v1/presets", get(presets))
         .route("/v1/export/begin", post(export_begin))
         .route("/v1/export/trigger", post(export_trigger))
@@ -58,10 +59,7 @@ async fn guard(State(bridge): State<Bridge>, req: Request, next: Next) -> Respon
 }
 
 fn token_ok(headers: &HeaderMap, expected: &str) -> bool {
-    headers
-        .get(TOKEN_HEADER)
-        .map(|v| v.as_bytes().ct_eq(expected.as_bytes()).into())
-        .unwrap_or(false)
+    headers.get(TOKEN_HEADER).map(|v| v.as_bytes().ct_eq(expected.as_bytes()).into()).unwrap_or(false)
 }
 
 fn parse<P: DeserializeOwned>(body: &Bytes, kind: &str) -> Result<Envelope<P>, Response> {
@@ -109,6 +107,18 @@ async fn ack(State(bridge): State<Bridge>, body: Bytes) -> Response {
     Json(serde_json::json!({ "ok": true })).into_response()
 }
 
+async fn progress(State(bridge): State<Bridge>, body: Bytes) -> Response {
+    let env = match parse::<crate::ipc::protocol::Progress>(&body, "progress") {
+        Ok(e) => e,
+        Err(r) => return r,
+    };
+    let Some(reply_to) = env.reply_to.as_deref() else {
+        return (StatusCode::BAD_REQUEST, "progress needs reply_to").into_response();
+    };
+    bridge.on_progress(reply_to, env.payload);
+    Json(serde_json::json!({ "ok": true })).into_response()
+}
+
 async fn error(State(bridge): State<Bridge>, body: Bytes) -> Response {
     let env = match parse::<ErrorReport>(&body, "error") {
         Ok(e) => e,
@@ -139,7 +149,9 @@ async fn export_begin(State(bridge): State<Bridge>, body: Bytes) -> Response {
         Ok(e) => e,
         Err(r) => return r,
     };
-    let Some(h) = bridge.export_handler() else { return no_pipeline() };
+    let Some(h) = bridge.export_handler() else {
+        return no_pipeline();
+    };
     match h.begin(env.payload) {
         Ok(()) => Json(serde_json::json!({ "ok": true })).into_response(),
         Err(r) => rejection(r),
@@ -151,7 +163,9 @@ async fn export_trigger(State(bridge): State<Bridge>, body: Bytes) -> Response {
         Ok(e) => e,
         Err(r) => return r,
     };
-    let Some(h) = bridge.export_handler() else { return no_pipeline() };
+    let Some(h) = bridge.export_handler() else {
+        return no_pipeline();
+    };
     match h.trigger(env.payload) {
         Ok(job_id) => (StatusCode::ACCEPTED, Json(serde_json::json!({ "job_id": job_id }))).into_response(),
         Err(r) => rejection(r),
@@ -163,7 +177,9 @@ async fn export_end(State(bridge): State<Bridge>, body: Bytes) -> Response {
         Ok(e) => e,
         Err(r) => return r,
     };
-    let Some(h) = bridge.export_handler() else { return no_pipeline() };
+    let Some(h) = bridge.export_handler() else {
+        return no_pipeline();
+    };
     match h.end(env.payload) {
         Ok(()) => Json(serde_json::json!({ "ok": true })).into_response(),
         Err(r) => rejection(r),

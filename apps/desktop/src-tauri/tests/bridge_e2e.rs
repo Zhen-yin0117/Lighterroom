@@ -25,7 +25,10 @@ fn read_runtime(dir: &std::path::Path) -> Runtime {
 /// Minimal HTTP/1.1 POST, like LrHttp.post. Returns (status, body).
 async fn post(port: u16, path: &str, headers: &[(&str, &str)], body: &Value) -> (u16, String) {
     let body = serde_json::to_string(body).unwrap();
-    let mut req = format!("POST {path} HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n", body.len());
+    let mut req = format!(
+        "POST {path} HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
+        body.len()
+    );
     let mut has_host = false;
     for (k, v) in headers {
         has_host |= k.eq_ignore_ascii_case("host");
@@ -68,7 +71,8 @@ fn heartbeat(socket_port: u16, state: &str) -> Value {
 }
 
 async fn send_heartbeat(rt: &Runtime, socket_port: u16, state: &str) -> Value {
-    let (status, body) = post(rt.port, "/v1/heartbeat", &[("X-LighterRoom-Token", &rt.token)], &heartbeat(socket_port, state)).await;
+    let (status, body) =
+        post(rt.port, "/v1/heartbeat", &[("X-LighterRoom-Token", &rt.token)], &heartbeat(socket_port, state)).await;
     assert_eq!(status, 200, "heartbeat: {body}");
     serde_json::from_str(&body).unwrap()
 }
@@ -149,9 +153,12 @@ async fn http_guard_rejects_bad_token_origin_and_host() {
     assert_eq!(s, 401, "missing token");
     let (s, _) = post(rt.port, "/v1/heartbeat", &[("X-LighterRoom-Token", "wrong")], &hb).await;
     assert_eq!(s, 401, "wrong token");
-    let (s, _) = post(rt.port, "/v1/heartbeat", &[("X-LighterRoom-Token", &rt.token), ("Origin", "https://evil.example")], &hb).await;
+    let (s, _) =
+        post(rt.port, "/v1/heartbeat", &[("X-LighterRoom-Token", &rt.token), ("Origin", "https://evil.example")], &hb)
+            .await;
     assert_eq!(s, 403, "browser origin");
-    let (s, _) = post(rt.port, "/v1/heartbeat", &[("X-LighterRoom-Token", &rt.token), ("Host", "evil.example")], &hb).await;
+    let (s, _) =
+        post(rt.port, "/v1/heartbeat", &[("X-LighterRoom-Token", &rt.token), ("Host", "evil.example")], &hb).await;
     assert_eq!(s, 403, "dns rebinding host");
     let bad = json!({ "v": 1, "id": "x", "type": "heartbeat", "ts": 0, "payload": { "nope": true } });
     let (s, _) = post(rt.port, "/v1/heartbeat", &[("X-LighterRoom-Token", &rt.token)], &bad).await;
@@ -226,4 +233,38 @@ async fn missing_ack_resends_once_with_same_id_then_times_out() {
     let seen = seen.lock().await;
     assert_eq!(seen.len(), 2, "sent once, re-sent once: {seen:?}");
     assert!(seen.iter().all(|s| *s == id), "re-send keeps the same id for plug-in de-dup");
+}
+
+#[tokio::test]
+async fn cancel_drops_a_waiting_command_and_progress_keeps_it_alive() {
+    // Plug-in offline: the command waits in the fallback queue.
+    let (bridge, rt, _dir) = start(Duration::from_millis(600)).await;
+    let (id, rx) = bridge.send(sync_cmd());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(bridge.cancel(std::slice::from_ref(&id)), 1);
+    let outcome = tokio::time::timeout(Duration::from_secs(2), rx).await.unwrap().unwrap();
+    assert!(matches!(outcome, CommandOutcome::Cancelled), "{outcome:?}");
+    assert_eq!(bridge.status().pending_commands, 0);
+    // Once online, the cancelled command is not delivered.
+    let dead_port = {
+        let l = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        l.local_addr().unwrap().port()
+    };
+    let hb = send_heartbeat(&rt, dead_port, "listening").await;
+    let carried = hb["fallback_commands"].as_array().cloned().unwrap_or_default();
+    assert!(carried.iter().all(|c| c["id"] != id), "{carried:?}");
+    assert_eq!(bridge.cancel(std::slice::from_ref(&id)), 0, "already finished");
+
+    // Progress refreshes the ack timer: a long import is not re-sent.
+    let (id2, mut rx2) = bridge.send(sync_cmd());
+    for done in [5, 10, 15, 20] {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let p = envelope("progress", json!({ "done": done, "total": 40 }), Some(&id2));
+        let (status, body) = post(rt.port, "/v1/progress", &[("X-LighterRoom-Token", &rt.token)], &p).await;
+        assert_eq!(status, 200, "progress: {body}");
+    }
+    assert!(rx2.try_recv().is_err(), "still running after 1.6 s with a 0.6 s ack timeout");
+    send_ack(&rt, &id2).await;
+    let outcome = tokio::time::timeout(Duration::from_secs(2), rx2).await.unwrap().unwrap();
+    assert!(matches!(outcome, CommandOutcome::Acked { .. }));
 }

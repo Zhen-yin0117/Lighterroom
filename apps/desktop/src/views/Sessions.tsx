@@ -1,7 +1,7 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { useState, type ReactNode } from "react";
 import { t, type I18nKey } from "../i18n";
-import { isWorthShowing, jobState, totals, useFolderDrop, useJobs, type Job } from "../jobs";
+import { isWorthShowing, jobState, progressOf, totals, useFolderDrop, useJobs, type Job } from "../jobs";
 import { useWatchSessions, watchApi, type WatchError, type WatchSession } from "../watch";
 
 function folderName(path: string) {
@@ -10,15 +10,36 @@ function folderName(path: string) {
 }
 
 function clock(ms: number) {
-  return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return new Date(ms).toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
-function JobRow({ job }: { job: Job }) {
-  const state = jobState(job);
+function JobRow({ job, online, onCancel }: { job: Job; online: boolean; onCancel: (j: Job) => void }) {
+  const state = jobState(job, online);
   const sum = totals(job);
-  const dot = state === "done" ? (sum.failed > 0 ? "bg-warn" : "bg-ok") : state === "failed" ? "bg-bad" : "bg-fog-500 animate-pulse";
+  const prog = progressOf(job);
+  const active = state === "waiting" || state === "sending" || state === "importing";
+  const dot =
+    state === "done"
+      ? sum.failed > 0
+        ? "bg-warn"
+        : "bg-ok"
+      : state === "failed"
+        ? "bg-bad"
+        : state === "cancelled" || state === "cancelling"
+          ? "bg-ink-600"
+          : state === "waiting"
+            ? "bg-warn animate-pulse"
+            : "bg-amber-soft animate-pulse";
   let detail: string;
-  if (state === "sending") detail = t("jobs.sending");
+  if (state === "waiting") detail = t("jobs.waiting");
+  else if (state === "sending") detail = t("jobs.sending");
+  else if (state === "importing") detail = t("jobs.importing", { done: prog.done, total: prog.total });
+  else if (state === "cancelling") detail = t("jobs.cancelling");
+  else if (state === "cancelled")
+    detail = sum.imported > 0 ? t("jobs.cancelledAfter", { done: sum.imported }) : t("jobs.cancelled");
   else if (state === "failed")
     detail = job.failure === "timed_out" ? t("jobs.timeout") : t("jobs.error", { code: job.failure ?? "" });
   else {
@@ -34,13 +55,33 @@ function JobRow({ job }: { job: Job }) {
           <span className="truncate text-sm text-fog-100">{folderName(job.folder)}</span>
           <span className="shrink-0 text-xs text-fog-500">{t("jobs.files", { n: job.fileCount })}</span>
           {job.source === "watch" && (
-            <span className="shrink-0 rounded border border-ink-600 px-1 text-[10px] leading-4 text-fog-500">{t("jobs.auto")}</span>
+            <span className="shrink-0 rounded border border-ink-600 px-1 text-[10px] leading-4 text-fog-500">
+              {t("jobs.auto")}
+            </span>
           )}
         </div>
         <div className="truncate text-xs text-fog-500" title={job.folder}>
           {detail}
         </div>
+        {(state === "importing" || state === "cancelling") && (
+          <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-ink-700">
+            <div
+              className="h-full rounded-full bg-amber-soft transition-[width] duration-300"
+              style={{
+                width: `${prog.total ? (100 * prog.done) / prog.total : 0}%`,
+              }}
+            />
+          </div>
+        )}
       </div>
+      {active && (
+        <button
+          onClick={() => onCancel(job)}
+          className="shrink-0 rounded-md border border-ink-600 px-2.5 py-1 text-xs text-fog-300 transition-colors hover:border-bad/60 hover:text-bad"
+        >
+          {t("jobs.cancel")}
+        </button>
+      )}
       <span className="shrink-0 text-xs tabular-nums text-fog-500">{clock(job.startedAt)}</span>
     </li>
   );
@@ -55,7 +96,10 @@ function statusLine(s: WatchSession): { text: string; dot: string } {
   if (s.queued_files > 0) parts.push(t("watch.queued", { n: s.queued_files }));
   if (s.last_sync_ms) parts.push(t("watch.lastSync", { time: clock(s.last_sync_ms) }));
   const busy = s.pending_files > 0 || s.queued_files > 0;
-  return { text: parts.join(" · "), dot: busy ? "bg-amber-soft animate-pulse" : "bg-ok" };
+  return {
+    text: parts.join(" · "),
+    dot: busy ? "bg-amber-soft animate-pulse" : "bg-ok",
+  };
 }
 
 function IconButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
@@ -71,7 +115,15 @@ function IconButton({ label, onClick, children }: { label: string; onClick: () =
   );
 }
 
-function SessionRow({ s, onSync, onError }: { s: WatchSession; onSync: (folder: string) => void; onError: (e: WatchError) => void }) {
+function SessionRow({
+  s,
+  onSync,
+  onError,
+}: {
+  s: WatchSession;
+  onSync: (folder: string) => void;
+  onError: (e: WatchError) => void;
+}) {
   const { text, dot } = statusLine(s);
   return (
     <li className="flex items-center gap-3 border-b border-ink-800 px-4 py-3 last:border-b-0">
@@ -104,7 +156,15 @@ function SessionRow({ s, onSync, onError }: { s: WatchSession; onSync: (folder: 
         )}
       </IconButton>
       <IconButton label={t("watch.remove")} onClick={() => watchApi.remove(s.id).catch(onError)}>
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+        <svg
+          width="14"
+          height="14"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+        >
           <path d="M6 6l12 12M18 6 6 18" />
         </svg>
       </IconButton>
@@ -118,14 +178,18 @@ function errorText(e: WatchError): string {
 }
 
 export function Sessions({ online }: { online: boolean }) {
-  const { jobs, sync, lastError } = useJobs();
+  const { jobs, sync, syncDropped, cancel, lastError } = useJobs();
   const sessions = useWatchSessions();
   const [watchError, setWatchError] = useState<WatchError | null>(null);
-  const over = useFolderDrop((paths) => paths.forEach((p) => void sync(p)));
+  const over = useFolderDrop((paths) => void syncDropped(paths));
   const shown = jobs.filter(isWorthShowing);
 
   const addFolder = async () => {
-    const picked = await open({ directory: true, multiple: false, title: t("watch.pick") });
+    const picked = await open({
+      directory: true,
+      multiple: false,
+      title: t("watch.pick"),
+    });
     if (typeof picked !== "string") return;
     try {
       await watchApi.add(picked);
@@ -147,8 +211,18 @@ export function Sessions({ online }: { online: boolean }) {
           over ? "border-amber-soft bg-ink-800" : "border-ink-600 bg-ink-850"
         }`}
       >
-        <svg width="30" height="30" viewBox="0 0 24 24" fill="none" className={over ? "text-amber-soft" : "text-fog-500"}>
-          <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" stroke="currentColor" strokeWidth="1.4" />
+        <svg
+          width="30"
+          height="30"
+          viewBox="0 0 24 24"
+          fill="none"
+          className={over ? "text-amber-soft" : "text-fog-500"}
+        >
+          <path
+            d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"
+            stroke="currentColor"
+            strokeWidth="1.4"
+          />
           <path d="M12 10v6m0 0-2.5-2.5M12 16l2.5-2.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
         </svg>
         <div className="text-sm text-fog-100">{over ? t("drop.active") : t("drop.hint")}</div>
@@ -189,11 +263,13 @@ export function Sessions({ online }: { online: boolean }) {
         <h2 className="mb-2 text-xs font-medium tracking-wide text-fog-500">{t("jobs.title")}</h2>
         <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-ink-800 bg-ink-850">
           {shown.length === 0 ? (
-            <div className="flex h-full min-h-16 items-center justify-center text-sm text-fog-500">{t("jobs.empty")}</div>
+            <div className="flex h-full min-h-16 items-center justify-center text-sm text-fog-500">
+              {t("jobs.empty")}
+            </div>
           ) : (
             <ul>
               {shown.map((j) => (
-                <JobRow key={j.group} job={j} />
+                <JobRow key={j.group} job={j} online={online} onCancel={(job) => void cancel(job)} />
               ))}
             </ul>
           )}

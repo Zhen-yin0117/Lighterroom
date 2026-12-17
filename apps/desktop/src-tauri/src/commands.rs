@@ -3,7 +3,7 @@
 use crate::cull::{CullError, CullManager, CullOpened, Mark, SendScope};
 use crate::ipc::protocol::Command;
 use crate::ipc::{Bridge, CommandOutcome, LinkStatus};
-use crate::pipeline::frame::{FrameTemplate, Fields};
+use crate::pipeline::frame::{Fields, FrameTemplate};
 use crate::pipeline::jobs::{ExportManager, Journal, SessionSummary};
 use crate::pipeline::preset::{FrameOptions, Output, Preset};
 use crate::plugin_manager::{self, PluginState};
@@ -118,12 +118,39 @@ pub struct SyncStarted {
 #[tauri::command]
 pub fn sync_folder(state: State<'_, AppState>, path: String) -> Result<SyncStarted, SyncError> {
     let plan = sync::plan(std::path::Path::new(&path), SyncOptions::default())?;
-    let command_ids = plan
-        .commands
-        .into_iter()
-        .map(|c| state.bridge.send(c).0)
-        .collect();
+    let command_ids = plan.commands.into_iter().map(|c| state.bridge.send(c).0).collect();
     Ok(SyncStarted { group: plan.group, folder: plan.folder, file_count: plan.file_count, command_ids })
+}
+
+#[derive(Serialize)]
+pub struct DropResult {
+    pub started: Vec<SyncStarted>,
+    pub errors: Vec<SyncError>,
+}
+
+/// A drop of folders and/or photos: one import per folder. Photos dropped
+/// on their own import only themselves, not their whole folder.
+#[tauri::command]
+pub fn sync_paths(state: State<'_, AppState>, paths: Vec<String>) -> DropResult {
+    let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+    let (plans, errors) = sync::plan_dropped(&paths, SyncOptions::default());
+    let started = plans
+        .into_iter()
+        .map(|plan| SyncStarted {
+            command_ids: plan.commands.into_iter().map(|c| state.bridge.send(c).0).collect(),
+            group: plan.group,
+            folder: plan.folder,
+            file_count: plan.file_count,
+        })
+        .collect();
+    DropResult { started, errors }
+}
+
+/// Stops an import: commands still waiting are dropped, a running one
+/// stops after its current batch of photos.
+#[tauri::command]
+pub fn cancel_sync(state: State<'_, AppState>, command_ids: Vec<String>) -> usize {
+    state.bridge.cancel(&command_ids)
 }
 
 /// Round trip through both channels, for Settings & Diagnostics.
@@ -142,9 +169,7 @@ pub async fn ping_plugin(state: State<'_, AppState>) -> Result<u64, String> {
 pub fn install_plugin(state: State<'_, AppState>) -> Result<String, String> {
     let bundled = state.bundled_plugin.as_ref().ok_or("bundled plug-in not found")?;
     let modules = plugin_manager::modules_dir().ok_or("Lightroom Modules folder not found")?;
-    plugin_manager::install(bundled, &modules)
-        .map(|p| p.display().to_string())
-        .map_err(|e| e.to_string())
+    plugin_manager::install(bundled, &modules).map(|p| p.display().to_string()).map_err(|e| e.to_string())
 }
 
 fn open_in_file_manager(dir: &std::path::Path) -> Result<(), String> {
@@ -272,11 +297,7 @@ fn sample_photo(w: u32, h: u32) -> crate::pipeline::image::Rgb {
     for y in 0..h {
         for x in 0..w {
             let (xf, yf) = (x as f32 / fw, y as f32 / fh);
-            let mut c = [
-                40.0 + 200.0 * yf.powf(1.4),
-                50.0 + 110.0 * yf,
-                110.0 - 30.0 * yf,
-            ];
+            let mut c = [40.0 + 200.0 * yf.powf(1.4), 50.0 + 110.0 * yf, 110.0 - 30.0 * yf];
             let d = ((xf - 0.68).powi(2) * (fw / fh).powi(2) + (yf - 0.55).powi(2)).sqrt();
             if d < 0.07 {
                 c = [255.0, 226.0, 170.0];
@@ -318,8 +339,11 @@ pub async fn export_preview(
         use base64::Engine;
         let master = match sample_path {
             Some(p) => {
-                let r = crate::raw_preview::render::render(std::path::Path::new(&p), crate::raw_preview::render::Variant::Fit(1400))
-                    .map_err(|e| e.to_string())?;
+                let r = crate::raw_preview::render::render(
+                    std::path::Path::new(&p),
+                    crate::raw_preview::render::Variant::Fit(1400),
+                )
+                .map_err(|e| e.to_string())?;
                 crate::pipeline::image::decode_master(&r.jpeg).map_err(|e| e.to_string())?.0
             }
             None => sample_photo(1500, 1000),
@@ -334,9 +358,13 @@ pub async fn export_preview(
         o.quality = 88;
         o.keep_exif = false;
         let fields = Fields::sample_with(&frame_options);
-        let enc = crate::pipeline::render_output(&master, &Default::default(), &o, frame.as_ref(), &fields).map_err(|e| e.to_string())?;
+        let enc = crate::pipeline::render_output(&master, &Default::default(), &o, frame.as_ref(), &fields)
+            .map_err(|e| e.to_string())?;
         Ok(PreviewDto {
-            data_url: format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(&enc.bytes)),
+            data_url: format!(
+                "data:image/jpeg;base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(&enc.bytes)
+            ),
             width: enc.width,
             height: enc.height,
         })

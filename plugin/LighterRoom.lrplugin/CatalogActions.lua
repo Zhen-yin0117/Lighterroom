@@ -5,7 +5,9 @@ selection, module switch, rating/flag/label writes.
 The phase order is the core of M1 and follows RFC-0001 §3.3 exactly:
 
   A  read-only de-dup (no write access)
-  B  addPhoto inside withWriteAccessDo, 100 photos per transaction
+  B  addPhoto inside withWriteAccessDo, 5 photos per transaction; between
+     transactions: progress to the desktop and Lightroom's activity bar,
+     and a check for cancel (from the desktop or the activity bar's x)
   B2 metadata in a separate transaction (import_with_metadata only)
   C  AFTER every write transaction has returned (committed):
      getFolderByPath (polled) -> setActiveSources({ folder }) -> verify
@@ -18,16 +20,18 @@ Must be called from inside an LrTasks task.
 local LrApplication = import "LrApplication"
 local LrApplicationView = import "LrApplicationView"
 local LrFileUtils = import "LrFileUtils"
+local LrProgressScope = import "LrProgressScope"
 local LrTasks = import "LrTasks"
 
 local JSON = require "JSON"
 local Log = require "Log"
+local Runtime = require "Runtime"
 local State = require "State"
 local Ulid = require "Ulid"
 
 local CatalogActions = {}
 
-local TX_CHUNK = 100
+local TX_CHUNK = 5
 local WRITE_RETRY_DELAYS = { 0.5, 1, 2, 4 }
 local FOLDER_POLL_TRIES = 10
 local FOLDER_POLL_DELAY = 0.2
@@ -127,11 +131,18 @@ local function phaseA(catalog, files, failed)
 	return existing, toAdd
 end
 
---- Phase B: addPhoto in chunks. Returns list of { path, photo }, or nil on write timeout.
-local function phaseB(catalog, toAdd, failed)
+--[[
+Phase B: addPhoto in chunks. Returns list of { path, photo } (and true when
+stopped by a cancel), or nil on write timeout. `progress(done)` runs between
+chunks and returns true to stop.
+]]
+local function phaseB(catalog, toAdd, failed, progress)
 	local added = {}
 	local i = 1
 	while i <= #toAdd do
+		if progress and progress(i - 1) then
+			return added, true
+		end
 		local chunk = {}
 		for j = i, math.min(i + TX_CHUNK - 1, #toAdd) do
 			chunk[#chunk + 1] = toAdd[j]
@@ -158,7 +169,10 @@ local function phaseB(catalog, toAdd, failed)
 		end
 		i = i + TX_CHUNK
 	end
-	return added
+	if progress then
+		progress(#toAdd)
+	end
+	return added, false
 end
 
 --- Phase B2: write rating / pick / label. Returns count written, or nil on write timeout.
@@ -288,6 +302,10 @@ opts = {
 Returns ackPayload (table) or nil, errorCode, message.
 ]]
 local function run(opts)
+	local group = opts.batch and opts.batch.group
+	if group and State.cancelledGroups[group] then
+		return { status = "cancelled", cancelled = true, imported = 0, skipped_existing = 0, failed = JSON.array({}), batch = opts.batch }
+	end
 	local started = Ulid.nowMs()
 	local catalog = LrApplication.activeCatalog()
 	local folderPath = stripTrailingSeparator(opts.folderPath)
@@ -306,12 +324,40 @@ local function run(opts)
 		existing, toAdd = phaseA(catalog, opts.files, failed)
 	end
 
-	-- B
+	-- B, with a progress bar (and its cancel x) in Lightroom's activity area
 	local added = {}
+	local cancelled = false
 	if #toAdd > 0 then
-		added = phaseB(catalog, toAdd, failed)
-		if not added then
+		local scope = LrProgressScope({
+			title = LOC("$$$/LighterRoom/Import/Progress=LighterRoom: importing ^1 photos", #toAdd),
+		})
+		scope:setCancelable(true)
+		local lastPost = 0
+		local function progress(done)
+			scope:setPortionComplete(done, #toAdd)
+			scope:setCaption(LOC("$$$/LighterRoom/Import/Caption=^1 of ^2", done, #toAdd))
+			local now = Ulid.nowMs()
+			if opts.commandId and (done == #toAdd or now - lastPost > 400) then
+				lastPost = now
+				Runtime.post("/v1/progress", "progress", { done = done, total = #toAdd }, opts.commandId, 2)
+			end
+			return scope:isCanceled() or (opts.commandId ~= nil and State.cancelled[opts.commandId] == true)
+		end
+		local ok, result, stopped = LrTasks.pcall(phaseB, catalog, toAdd, failed, progress)
+		scope:done()
+		if not ok then
+			error(result, 0)
+		end
+		if not result then
 			return nil, "CATALOG_WRITE_TIMEOUT", "catalog stayed locked by another write"
+		end
+		added, cancelled = result, stopped
+		if cancelled then
+			Log.info("import cancelled after %d of %d photos", #added, #toAdd)
+			if group then
+				State.cancelledGroups[group] = true
+				State.groups[group] = nil
+			end
 		end
 	end
 
@@ -349,6 +395,20 @@ local function run(opts)
 
 	local folderLocked = false
 	local module = nil
+
+	if cancelled then
+		return {
+			status = "cancelled",
+			cancelled = true,
+			elapsed_ms = Ulid.nowMs() - started,
+			imported = #added,
+			skipped_existing = #existing,
+			metadata_written = metadataWritten,
+			failed = failed,
+			folder_locked = false,
+			batch = opts.batch,
+		}
+	end
 
 	if isLastSlice(opts.batch) then
 		local selectionPhotos = g and g.newPhotos or newPhotos
@@ -390,7 +450,7 @@ local function run(opts)
 	}
 end
 
-function CatalogActions.syncFolder(payload)
+function CatalogActions.syncFolder(payload, commandId)
 	if type(payload.folder_path) ~= "string" then
 		return nil, "BAD_REQUEST", "folder_path missing"
 	end
@@ -402,10 +462,11 @@ function CatalogActions.syncFolder(payload)
 		select = payload.select,
 		onlyIfActiveSourceIs = payload.only_if_active_source_is,
 		batch = payload.batch,
+		commandId = commandId,
 	})
 end
 
-function CatalogActions.importWithMetadata(payload)
+function CatalogActions.importWithMetadata(payload, commandId)
 	if type(payload.folder_path) ~= "string" or type(payload.items) ~= "table" then
 		return nil, "BAD_REQUEST", "folder_path or items missing"
 	end
@@ -422,6 +483,7 @@ function CatalogActions.importWithMetadata(payload)
 		select = payload.select,
 		overwriteExisting = payload.overwrite_existing_metadata == true,
 		batch = payload.batch,
+		commandId = commandId,
 	})
 end
 

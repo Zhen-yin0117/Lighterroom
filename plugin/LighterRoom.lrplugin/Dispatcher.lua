@@ -79,6 +79,36 @@ function Dispatcher.enqueueEnvelope(env)
 			return
 		end
 	end
+	-- cancel: drop queued commands now, flag the running one so it stops
+	-- after its current chunk. Never queued itself.
+	if env.type == "cancel" then
+		local ids = (env.payload and env.payload.ids) or {}
+		local removed, flagged = 0, 0
+		for _, id in ipairs(ids) do
+			if type(id) == "string" then
+				for i = #State.queue, 1, -1 do
+					if State.queue[i].id == id then
+						table.remove(State.queue, i)
+						removed = removed + 1
+					end
+				end
+				if State.runningId == id then
+					State.cancelled[id] = true
+					flagged = flagged + 1
+				end
+			end
+		end
+		Log.info("cancel: %d queued removed, %d running flagged", removed, flagged)
+		LrTasks.startAsyncTask(function()
+			sendAck(env.id, { status = "ok", elapsed_ms = 0, removed = removed, flagged = flagged })
+		end)
+		return
+	end
+
+	if env.id == State.runningId then
+		return -- a re-send of the command that is running now
+	end
+
 	local cached = State.processed[env.id]
 	if cached then
 		Log.info("duplicate command %s, re-sending ack", env.id)
@@ -121,9 +151,9 @@ local function execute(env)
 	if env.type == "ping" then
 		return { status = "ok", elapsed_ms = 0 }
 	elseif env.type == "sync_folder" then
-		return CatalogActions.syncFolder(payload)
+		return CatalogActions.syncFolder(payload, env.id)
 	elseif env.type == "import_with_metadata" then
-		return CatalogActions.importWithMetadata(payload)
+		return CatalogActions.importWithMetadata(payload, env.id)
 	end
 	return nil, "UNSUPPORTED_TYPE", "unknown command type " .. env.type
 end
@@ -135,6 +165,7 @@ function Dispatcher.pump()
 	end
 	local env = table.remove(State.queue, 1)
 	State.busy = true
+	State.runningId = env.id
 	LrTasks.startAsyncTask(function()
 		Log.info("running %s %s", env.type, env.id)
 		local ok, result, code, message = LrTasks.pcall(execute, env)
@@ -148,6 +179,8 @@ function Dispatcher.pump()
 			remember(env.id, result)
 			sendAck(env.id, result)
 		end
+		State.cancelled[env.id] = nil
+		State.runningId = nil
 		State.busy = false
 	end)
 end

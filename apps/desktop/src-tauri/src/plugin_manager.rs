@@ -57,6 +57,32 @@ pub fn read_plugin_version(plugin_dir: &Path) -> Option<String> {
     parse_info_version(&text)
 }
 
+/// The running Lightroom Classic: its pid and how many seconds it has run.
+pub fn lrc_process() -> Option<(u32, u64)> {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
+    let mut sys = System::new().ok()?;
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
+    sys.processes()
+        .values()
+        .find(|p| is_lrc_name(&p.name().to_string_lossy()))
+        .map(|p| (p.pid().as_u32(), p.run_time()))
+}
+
+fn is_lrc_name(name: &str) -> bool {
+    let name = name.to_lowercase();
+    name.contains("lightroom classic") || name == "lightroom.exe" || name == "lightroom"
+}
+
+/// The first plug-in version with the lightroom:// wake handler.
+pub const WAKE_MIN_VERSION: &str = "0.3.1";
+
+pub fn installed_supports_wake() -> bool {
+    modules_dir()
+        .map(|m| m.join(PLUGIN_DIR_NAME))
+        .and_then(|p| read_plugin_version(&p))
+        .is_some_and(|v| !version_less(&v, WAKE_MIN_VERSION))
+}
+
 /// Is Lightroom Classic running?
 pub fn lrc_running() -> bool {
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
@@ -64,10 +90,7 @@ pub fn lrc_running() -> bool {
         return false;
     };
     sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
-    sys.processes().values().any(|p| {
-        let name = p.name().to_string_lossy().to_lowercase();
-        name.contains("lightroom classic") || name == "lightroom.exe" || name == "lightroom"
-    })
+    sys.processes().values().any(|p| is_lrc_name(&p.name().to_string_lossy()))
 }
 
 /// What the Settings view and the tray show, in priority order (SPEC module E).
@@ -75,7 +98,10 @@ pub fn lrc_running() -> bool {
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum PluginState {
     NotInstalled,
-    Outdated { installed: String, bundled: String },
+    Outdated {
+        installed: String,
+        bundled: String,
+    },
     LrcNotRunning,
     /// Installed and LrC is running, but no heartbeat: not enabled in
     /// Plug-in Manager, or LrC needs a restart after install.
@@ -179,10 +205,10 @@ mod tests {
     fn bundled_info_lua_and_bridge_constant_agree() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../plugin").join(PLUGIN_DIR_NAME);
         let info = read_plugin_version(&root).expect("bundled Info.lua has VERSION");
-        let bridge = std::fs::read_to_string(root.join("InitBridge.lua")).unwrap();
+        let bridge = std::fs::read_to_string(root.join("Bridge.lua")).unwrap();
         assert!(
             bridge.contains(&format!("PLUGIN_VERSION = \"{info}\"")),
-            "InitBridge.lua PLUGIN_VERSION must equal Info.lua VERSION ({info})"
+            "Bridge.lua PLUGIN_VERSION must equal Info.lua VERSION ({info})"
         );
         let cargo = env!("CARGO_PKG_VERSION");
         assert_eq!(info, cargo, "plug-in and desktop versions move together");

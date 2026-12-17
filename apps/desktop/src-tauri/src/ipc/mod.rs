@@ -55,11 +55,7 @@ pub struct BridgeConfig {
 
 impl BridgeConfig {
     pub fn new(runtime_dir: PathBuf) -> Self {
-        BridgeConfig {
-            runtime_dir,
-            bundled_plugin_version: None,
-            ack_timeout: Duration::from_secs(20),
-        }
+        BridgeConfig { runtime_dir, bundled_plugin_version: None, ack_timeout: Duration::from_secs(20) }
     }
 }
 
@@ -67,9 +63,15 @@ impl BridgeConfig {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum CommandOutcome {
-    Acked { ack: Ack },
-    Failed { error: ErrorReport },
+    Acked {
+        ack: Ack,
+    },
+    Failed {
+        error: ErrorReport,
+    },
     TimedOut,
+    /// Cancelled from the app before an ack came back.
+    Cancelled,
 }
 
 /// Events for the UI.
@@ -80,6 +82,7 @@ pub enum BridgeEvent {
     PluginOffline,
     CommandSent { id: String, command: String, via: &'static str },
     CommandResent { id: String },
+    CommandProgress { id: String, done: u32, total: u32 },
     CommandFinished { id: String, command: String, result: CommandOutcome },
     PluginError { error: ErrorReport },
 }
@@ -97,6 +100,8 @@ struct PendingCommand {
     envelope: Envelope<Value>,
     sent_at: Instant,
     resent: bool,
+    /// The plug-in reported progress: it is running this command now.
+    running: bool,
     waiter: Option<oneshot::Sender<CommandOutcome>>,
 }
 
@@ -208,11 +213,48 @@ impl Bridge {
                 envelope: envelope.clone(),
                 sent_at: Instant::now(),
                 resent: false,
+                running: false,
                 waiter: Some(tx),
             },
         );
         let _ = self.inner.outbox.send(envelope);
         (id, rx)
+    }
+
+    /// Cancels commands. Waiting ones finish as `Cancelled` right away and
+    /// leave the fallback queue. One the plug-in is running stays pending:
+    /// it stops after its current batch and its ack (status `cancelled`)
+    /// tells how many photos were imported before. Returns how many of
+    /// `ids` were still unfinished.
+    pub fn cancel(&self, ids: &[String]) -> usize {
+        let online = self.inner.link.lock().unwrap().online;
+        let (waiting, running): (Vec<String>, Vec<String>) = {
+            let pending = self.inner.pending.lock().unwrap();
+            ids.iter().filter_map(|id| pending.get(id).map(|p| (id.clone(), online && p.running))).fold(
+                (Vec::new(), Vec::new()),
+                |(mut w, mut r), (id, is_running)| {
+                    if is_running {
+                        r.push(id)
+                    } else {
+                        w.push(id)
+                    }
+                    (w, r)
+                },
+            )
+        };
+        if waiting.is_empty() && running.is_empty() {
+            return 0;
+        }
+        self.inner.fallback.lock().unwrap().retain(|e| !waiting.contains(&e.id));
+        for id in &waiting {
+            self.finish(id, CommandOutcome::Cancelled);
+        }
+        let waiting: Vec<String> = waiting.into_iter().chain(running.iter().cloned()).collect();
+        if online {
+            let (cancel_id, _rx) = self.send(Command::Cancel(protocol::Cancel { ids: waiting.clone() }));
+            tracing::info!(id = %cancel_id, n = waiting.len(), "cancel sent to plug-in");
+        }
+        waiting.len()
     }
 
     /// Remove runtime.json on exit.
@@ -259,6 +301,17 @@ impl Bridge {
         fb.drain(..n).collect()
     }
 
+    /// A long import is alive: hold off the re-send and tell the UI.
+    pub(crate) fn on_progress(&self, reply_to: &str, p: protocol::Progress) {
+        if let Some(c) = self.inner.pending.lock().unwrap().get_mut(reply_to) {
+            c.sent_at = Instant::now();
+            c.running = true;
+        } else {
+            return;
+        }
+        self.emit(BridgeEvent::CommandProgress { id: reply_to.to_string(), done: p.done, total: p.total });
+    }
+
     pub(crate) fn on_ack(&self, reply_to: &str, ack: Ack) {
         self.finish(reply_to, CommandOutcome::Acked { ack });
     }
@@ -280,11 +333,7 @@ impl Bridge {
         if let Some(w) = p.waiter.take() {
             let _ = w.send(result.clone());
         }
-        self.emit(BridgeEvent::CommandFinished {
-            id: id.to_string(),
-            command: p.envelope.kind.clone(),
-            result,
-        });
+        self.emit(BridgeEvent::CommandFinished { id: id.to_string(), command: p.envelope.kind.clone(), result });
     }
 
     // ----- called by the socket writer -----
@@ -313,11 +362,7 @@ impl Bridge {
         if let Some(p) = self.inner.pending.lock().unwrap().get_mut(&envelope.id) {
             p.sent_at = Instant::now();
         }
-        self.emit(BridgeEvent::CommandSent {
-            id: envelope.id.clone(),
-            command: envelope.kind.clone(),
-            via,
-        });
+        self.emit(BridgeEvent::CommandSent { id: envelope.id.clone(), command: envelope.kind.clone(), via });
     }
 }
 

@@ -38,7 +38,8 @@ export interface Status {
 }
 
 export interface Ack {
-  status: "ok" | "partial";
+  status: "ok" | "partial" | "cancelled";
+  cancelled?: boolean;
   elapsed_ms: number;
   imported?: number;
   skipped_existing?: number;
@@ -54,13 +55,15 @@ export type Outcome =
       outcome: "failed";
       error: { code: string; message: string; retryable: boolean };
     }
-  | { outcome: "timed_out" };
+  | { outcome: "timed_out" }
+  | { outcome: "cancelled" };
 
 export type BridgeEvent =
   | { kind: "plugin_online"; heartbeat: Heartbeat }
   | { kind: "plugin_offline" }
   | { kind: "command_sent"; id: string; command: string; via: string }
   | { kind: "command_resent"; id: string }
+  | { kind: "command_progress"; id: string; done: number; total: number }
   | { kind: "command_finished"; id: string; command: string; result: Outcome }
   | { kind: "plugin_error"; error: { code: string; message: string } };
 
@@ -79,13 +82,16 @@ export type SyncError = {
 export const api = {
   status: () => invoke<Status>("get_status"),
   syncFolder: (path: string) => invoke<SyncStarted>("sync_folder", { path }),
+  syncPaths: (paths: string[]) =>
+    invoke<{ started: SyncStarted[]; errors: SyncError[] }>("sync_paths", {
+      paths,
+    }),
+  cancelSync: (commandIds: string[]) => invoke<number>("cancel_sync", { commandIds }),
   ping: () => invoke<number>("ping_plugin"),
   installPlugin: () => invoke<string>("install_plugin"),
   revealModules: () => invoke<void>("reveal_modules_dir"),
-  setLanguage: (language: "system" | "en" | "zh") =>
-    invoke<void>("set_language", { language }),
-  exportDiagnostics: (path: string) =>
-    invoke<{ path: string; files: string[] }>("export_diagnostics", { path }),
+  setLanguage: (language: "system" | "en" | "zh") => invoke<void>("set_language", { language }),
+  exportDiagnostics: (path: string) => invoke<{ path: string; files: string[] }>("export_diagnostics", { path }),
   revealFolder: (path: string) => invoke<void>("reveal_folder", { path }),
 };
 

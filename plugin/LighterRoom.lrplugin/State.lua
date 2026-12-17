@@ -31,6 +31,9 @@ local State = {
 	processed = {}, -- id -> cached ack payload (LRU, see Dispatcher)
 	processedOrder = {},
 	groups = {}, -- batch.group -> { newPaths = {...} }
+	runningId = nil, -- id of the command being executed
+	cancelled = {}, -- command id -> true: stop at the next chunk
+	cancelledGroups = {}, -- batch.group -> true: skip its remaining slices
 }
 
 return State

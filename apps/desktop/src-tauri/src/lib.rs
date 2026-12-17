@@ -9,15 +9,16 @@ pub mod pipeline;
 pub mod plugin_manager;
 pub mod raw_preview;
 pub mod sync;
+pub mod wake;
 pub mod watcher;
 
 use commands::AppState;
 use ipc::{Bridge, BridgeConfig};
-use watcher::session::WatchManager;
 use std::path::PathBuf;
 use tauri::menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{Emitter, Manager, RunEvent, WindowEvent};
+use watcher::session::WatchManager;
 
 /// Bundled plug-in: the app's resources, or the repo copy in dev builds.
 fn bundled_plugin_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
@@ -27,9 +28,7 @@ fn bundled_plugin_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
             return Some(p);
         }
     }
-    let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../plugin")
-        .join(plugin_manager::PLUGIN_DIR_NAME);
+    let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../plugin").join(plugin_manager::PLUGIN_DIR_NAME);
     dev.join("Info.lua").is_file().then_some(dev)
 }
 
@@ -61,11 +60,23 @@ fn tray_menu<R: tauri::Runtime, M: Manager<R>>(app: &M, watching: &[String]) -> 
     let quit = MenuItem::with_id(app, "quit", t("Quit LighterRoom", "退出 LighterRoom"), true, None::<&str>)?;
     let mut watch_items = Vec::new();
     if watching.is_empty() {
-        watch_items.push(MenuItem::with_id(app, "w-none", t("No folders watched", "没有监听中的文件夹"), false, None::<&str>)?);
+        watch_items.push(MenuItem::with_id(
+            app,
+            "w-none",
+            t("No folders watched", "没有监听中的文件夹"),
+            false,
+            None::<&str>,
+        )?);
     } else {
         watch_items.push(MenuItem::with_id(app, "w-title", t("Watching", "监听中"), false, None::<&str>)?);
         for (i, f) in watching.iter().enumerate() {
-            watch_items.push(MenuItem::with_id(app, format!("w-{i}"), format!("  {}", folder_name(f)), false, None::<&str>)?);
+            watch_items.push(MenuItem::with_id(
+                app,
+                format!("w-{i}"),
+                format!("  {}", folder_name(f)),
+                false,
+                None::<&str>,
+            )?);
         }
     }
     let sep1 = PredefinedMenuItem::separator(app)?;
@@ -82,7 +93,9 @@ pub(crate) fn watching_folders(sessions: &[watcher::session::SessionView]) -> Ve
 }
 
 pub(crate) fn refresh_tray(app: &tauri::AppHandle, watching: &[String]) {
-    let Some(tray) = app.tray_by_id("main") else { return };
+    let Some(tray) = app.tray_by_id("main") else {
+        return;
+    };
     if let Ok(menu) = tray_menu(app, watching) {
         let _ = tray.set_menu(Some(menu));
     }
@@ -93,14 +106,14 @@ pub(crate) fn refresh_tray(app: &tauri::AppHandle, watching: &[String]) {
 
 fn build_tray(app: &tauri::App, watching: &[String]) -> tauri::Result<()> {
     let menu = tray_menu(app, watching)?;
-    let mut builder = TrayIconBuilder::with_id("main")
-        .tooltip("LighterRoom")
-        .menu(&menu)
-        .on_menu_event(|app, event| match event.id.as_ref() {
-            "open" => toggle_window(app, "main"),
-            "dropzone" => toggle_window(app, "dropzone"),
-            "quit" => app.exit(0),
-            _ => {}
+    let mut builder =
+        TrayIconBuilder::with_id("main").tooltip("LighterRoom").menu(&menu).on_menu_event(|app, event| {
+            match event.id.as_ref() {
+                "open" => toggle_window(app, "main"),
+                "dropzone" => toggle_window(app, "dropzone"),
+                "quit" => app.exit(0),
+                _ => {}
+            }
         });
     if let Some(icon) = app.default_window_icon() {
         builder = builder.icon(icon.clone());
@@ -113,11 +126,20 @@ fn build_tray(app: &tauri::App, watching: &[String]) -> tauri::Result<()> {
 /// `thumb`, `full` or `fit-<edge>`. Current images render at once on a
 /// blocking thread; read-ahead and thumbnails go to the bounded preview pool
 /// and read-ahead that the cursor has moved away from is dropped (RFC §5.4).
-fn preview_protocol(app: &tauri::AppHandle, request: tauri::http::Request<Vec<u8>>, responder: tauri::UriSchemeResponder) {
+fn preview_protocol(
+    app: &tauri::AppHandle,
+    request: tauri::http::Request<Vec<u8>>,
+    responder: tauri::UriSchemeResponder,
+) {
     use raw_preview::render::Variant;
     use tauri::http::{header, Response, StatusCode};
 
-    fn reply(status: StatusCode, content_type: &str, extra: Option<(&str, String)>, body: Vec<u8>) -> Response<Vec<u8>> {
+    fn reply(
+        status: StatusCode,
+        content_type: &str,
+        extra: Option<(&str, String)>,
+        body: Vec<u8>,
+    ) -> Response<Vec<u8>> {
         let mut b = Response::builder()
             .status(status)
             .header(header::CONTENT_TYPE, content_type)
@@ -143,7 +165,9 @@ fn preview_protocol(app: &tauri::AppHandle, request: tauri::http::Request<Vec<u8
             let variant = match *v {
                 "thumb" => Some(Variant::Thumb),
                 "full" => Some(Variant::Full),
-                v => v.strip_prefix("fit-").and_then(|e| e.parse::<u32>().ok()).map(|e| Variant::Fit(e.clamp(256, 8192))),
+                v => {
+                    v.strip_prefix("fit-").and_then(|e| e.parse::<u32>().ok()).map(|e| Variant::Fit(e.clamp(256, 8192)))
+                }
             };
             s.parse::<u32>().ok().zip(i.parse::<usize>().ok()).zip(variant)
         }
@@ -185,16 +209,25 @@ fn preview_protocol(app: &tauri::AppHandle, request: tauri::http::Request<Vec<u8
 fn notify_export_finished(app: &tauri::AppHandle, s: &pipeline::jobs::SessionSummary) {
     use tauri_plugin_notification::NotificationExt;
     let zh = is_chinese();
-    let title = if zh { format!("导出完成 · {}", s.preset_name) } else { format!("Export finished · {}", s.preset_name) };
+    let title =
+        if zh { format!("导出完成 · {}", s.preset_name) } else { format!("Export finished · {}", s.preset_name) };
     let mut body = if zh {
         format!("{} 张照片，生成 {} 个文件", s.photos, s.outputs_done)
     } else {
         format!("{} photos, {} files", s.photos, s.outputs_done)
     };
     if s.outputs_failed > 0 {
-        body.push_str(&if zh { format!("，{} 个失败", s.outputs_failed) } else { format!(", {} failed", s.outputs_failed) });
+        body.push_str(&if zh {
+            format!("，{} 个失败", s.outputs_failed)
+        } else {
+            format!(", {} failed", s.outputs_failed)
+        });
     }
-    body.push_str(if zh { "。在 LighterRoom 的「导出管道」里打开文件夹。" } else { ". Open the folder from Export Pipelines." });
+    body.push_str(if zh {
+        "。在 LighterRoom 的「导出管道」里打开文件夹。"
+    } else {
+        ". Open the folder from Export Pipelines."
+    });
     if let Err(e) = app.notification().builder().title(title).body(body).show() {
         tracing::warn!("notification failed: {e}");
     }
@@ -223,6 +256,7 @@ pub fn run() {
             config.bundled_plugin_version = bundled.as_deref().and_then(plugin_manager::read_plugin_version);
 
             let bridge = tauri::async_runtime::block_on(Bridge::start(config))?;
+            wake::spawn(bridge.clone());
 
             // Forward bridge events to every window.
             let mut events = bridge.subscribe();
@@ -287,7 +321,14 @@ pub fn run() {
                 std::thread::sleep(std::time::Duration::from_secs(30));
                 idle.expire_idle(pipeline::jobs::SESSION_TIMEOUT);
             })?;
-            app.manage(AppState { bridge, watch, cull, export, bundled_plugin: bundled, runtime_dir: runtime_dir.clone() });
+            app.manage(AppState {
+                bridge,
+                watch,
+                cull,
+                export,
+                bundled_plugin: bundled,
+                runtime_dir: runtime_dir.clone(),
+            });
             build_tray(app, &watching)?;
             Ok(())
         })
@@ -321,6 +362,8 @@ pub fn run() {
             commands::export_trash_master,
             commands::export_preview,
             commands::get_language,
+            commands::sync_paths,
+            commands::cancel_sync,
             commands::set_language,
             commands::export_diagnostics,
             commands::reveal_folder,

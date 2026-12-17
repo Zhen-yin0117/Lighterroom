@@ -20,6 +20,10 @@ return {
 	LrShutdownPlugin = "ShutdownBridge.lua",
 	LrShutdownApp = "AppShutdown.lua",
 
+	-- lightroom://dev.lighterroom.companion/wake starts the bridge when
+	-- Lightroom Classic did not run LrInitPlugin at launch.
+	URLHandler = "UrlHandler.lua",
+
 	LrLibraryMenuItems = {
 		{
 			title = LOC "$$$/LighterRoom/Menu/Status=LighterRoom Status…",
@@ -35,5 +39,5 @@ return {
 		id = "lighterroom.pipeline",
 	},
 
-	VERSION = { major = 0, minor = 3, revision = 0, display = "0.3.0" },
+	VERSION = { major = 0, minor = 3, revision = 1, display = "0.3.1" },
 }

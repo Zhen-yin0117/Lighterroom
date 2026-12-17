@@ -16,10 +16,9 @@ const en = {
   "sessions.subtitle":
     "Drop a folder: silent import, lock the full folder view, open Develop. Or watch a folder to import new photos as they arrive.",
   "drop.hint": "Drop a photo folder here",
-  "drop.sub": "or drop any photo — its folder is used",
+  "drop.sub": "or drop a few photos to import just those",
   "drop.active": "Release to send to Lightroom Classic",
-  "drop.offlineNote":
-    "Lightroom Classic is not connected. Commands wait and are sent as soon as it is.",
+  "drop.offlineNote": "Lightroom Classic is not connected. Commands wait and are sent as soon as it is.",
   "drop.compact": "Drop folder",
 
   "watch.title": "Watched folders",
@@ -45,6 +44,12 @@ const en = {
   "jobs.auto": "auto",
   "jobs.empty": "No folders synced yet.",
   "jobs.sending": "Sending…",
+  "jobs.waiting": "Waiting for Lightroom Classic to connect…",
+  "jobs.importing": "Importing {done} / {total}",
+  "jobs.cancel": "Cancel",
+  "jobs.cancelled": "Cancelled",
+  "jobs.cancelling": "Cancelling… stops after the current few photos",
+  "jobs.cancelledAfter": "Cancelled · {done} photos were imported before and stay in the catalog",
   "jobs.done": "{imported} imported · {skipped} already in catalog",
   "jobs.locked": "folder view locked",
   "jobs.failedFiles": "{n} file(s) failed",
@@ -73,8 +78,7 @@ const en = {
   "cull.nothing": "Nothing to send yet: pick or star some photos.",
   "cull.stale": "The folder was reopened elsewhere. Open it again.",
   "cull.lowRes": "Low-res preview",
-  "cull.lowResZoom":
-    "This file only has a small embedded preview. Check focus at 100% in Lightroom Classic.",
+  "cull.lowResZoom": "This file only has a small embedded preview. Check focus at 100% in Lightroom Classic.",
   "cull.loading": "Loading…",
   "cull.latency": "key → screen {ms} ms · avg {avg} ms · {hit}",
   "cull.hit": "cached",
@@ -119,16 +123,13 @@ const en = {
   "settings.secondsAgo": "{s} s ago",
 
   "state.not_installed": "Not installed",
-  "state.not_installed.help":
-    "Install the plug-in, then restart Lightroom Classic.",
+  "state.not_installed.help": "Install the plug-in, then restart Lightroom Classic.",
   "state.outdated": "Update available ({installed} → {bundled})",
   "state.outdated.help": "Update, then restart Lightroom Classic.",
   "state.lrc_not_running": "Lightroom Classic is not running",
-  "state.lrc_not_running.help":
-    "Start Lightroom Classic. The plug-in connects by itself.",
+  "state.lrc_not_running.help": "Start Lightroom Classic. The plug-in connects by itself.",
   "state.not_loaded": "Plug-in not loaded",
-  "state.not_loaded.help":
-    "Restart Lightroom Classic, or enable LighterRoom in File › Plug-in Manager.",
+  "state.not_loaded.help": "Restart Lightroom Classic, or enable LighterRoom in File › Plug-in Manager.",
   "state.ready": "Ready",
   "state.ready.help": "Everything is connected.",
 
@@ -210,17 +211,15 @@ const zh: Record<Key, string> = {
   "sessions.subtitle":
     "拖入文件夹：静默入库、锁定完整文件夹视图、直达修改照片模块。也可以监听文件夹，新照片一到就自动入库。",
   "drop.hint": "把照片文件夹拖到这里",
-  "drop.sub": "也可以拖入单张照片，会使用它所在的文件夹",
+  "drop.sub": "也可以只拖入几张照片，只导入这几张",
   "drop.active": "松开即发送到 Lightroom Classic",
-  "drop.offlineNote":
-    "Lightroom Classic 尚未连接。指令会排队，连接后立即发送。",
+  "drop.offlineNote": "Lightroom Classic 尚未连接。指令会排队，连接后立即发送。",
   "drop.compact": "拖入文件夹",
 
   "watch.title": "监听中的文件夹",
   "watch.add": "添加文件夹…",
   "watch.pick": "选择要监听的文件夹",
-  "watch.empty":
-    "还没有监听文件夹。往监听中的文件夹里拷入新照片，会自动静默入库，Lightroom Classic 当前视图不会跳走。",
+  "watch.empty": "还没有监听文件夹。往监听中的文件夹里拷入新照片，会自动静默入库，Lightroom Classic 当前视图不会跳走。",
   "watch.watching": "监听中",
   "watch.paused": "已暂停",
   "watch.starting": "正在启动…",
@@ -239,6 +238,12 @@ const zh: Record<Key, string> = {
   "jobs.auto": "自动",
   "jobs.empty": "还没有同步过文件夹。",
   "jobs.sending": "发送中…",
+  "jobs.waiting": "等待 Lightroom Classic 连接…",
+  "jobs.importing": "正在导入 {done} / {total}",
+  "jobs.cancel": "取消导入",
+  "jobs.cancelled": "已取消",
+  "jobs.cancelling": "正在取消…当前这几张导入完就停",
+  "jobs.cancelledAfter": "已取消 · 取消前已导入 {done} 张，保留在目录中",
   "jobs.done": "新入库 {imported} 张 · 已在目录中 {skipped} 张",
   "jobs.locked": "已锁定文件夹视图",
   "jobs.failedFiles": "{n} 个文件失败",
@@ -262,14 +267,12 @@ const zh: Record<Key, string> = {
   "cull.scope.all": "全部（含排除旗标）",
   "cull.send": "送入 Lightroom Classic",
   "cull.sending": "正在送入 {n} 张…",
-  "cull.sent":
-    "已送入 Lightroom Classic：新入库 {imported} 张，写入标记 {written} 张",
+  "cull.sent": "已送入 Lightroom Classic：新入库 {imported} 张，写入标记 {written} 张",
   "cull.sendFailed": "没有送入：{code}",
   "cull.nothing": "还没有可送入的照片：先留用或打星。",
   "cull.stale": "文件夹已在别处重新打开，请再打开一次。",
   "cull.lowRes": "低清预览",
-  "cull.lowResZoom":
-    "这个文件只有很小的内嵌预览，100% 验焦请在 Lightroom Classic 中进行。",
+  "cull.lowResZoom": "这个文件只有很小的内嵌预览，100% 验焦请在 Lightroom Classic 中进行。",
   "cull.loading": "加载中…",
   "cull.latency": "按键到画面 {ms} ms · 平均 {avg} ms · {hit}",
   "cull.hit": "缓存命中",
@@ -283,8 +286,7 @@ const zh: Record<Key, string> = {
   "preview.timeout": "预览加载时间较长",
   "preview.stillMarkable": "仍然可以打星、标旗并送入。",
   "settings.labels": "色标名称",
-  "settings.labelsHelp":
-    "必须和 Lightroom Classic 当前色标集（元数据 › 色标集）里的名称一致，否则不显示颜色。",
+  "settings.labelsHelp": "必须和 Lightroom Classic 当前色标集（元数据 › 色标集）里的名称一致，否则不显示颜色。",
   "settings.labelsReset": "恢复默认",
   "settings.language": "界面语言",
   "settings.language.system": "跟随系统",
@@ -320,8 +322,7 @@ const zh: Record<Key, string> = {
   "state.lrc_not_running": "Lightroom Classic 未运行",
   "state.lrc_not_running.help": "启动 Lightroom Classic，插件会自动连接。",
   "state.not_loaded": "插件未加载",
-  "state.not_loaded.help":
-    "重启 Lightroom Classic，或在“文件 › 增效工具管理器”中启用 LighterRoom。",
+  "state.not_loaded.help": "重启 Lightroom Classic，或在“文件 › 增效工具管理器”中启用 LighterRoom。",
   "state.ready": "已就绪",
   "state.ready.help": "一切已连接。",
 
@@ -370,12 +371,10 @@ const zh: Record<Key, string> = {
   "export.preview": "预览",
   "export.pickSample": "用我的照片…",
   "export.previewPick": "点一路输出查看预览",
-  "export.previewOriginal":
-    "原图归档是 LrC 母版的逐字节副本，EXIF 和色彩配置文件都保留。",
+  "export.previewOriginal": "原图归档是 LrC 母版的逐字节副本，EXIF 和色彩配置文件都保留。",
   "export.sampleBuiltin": "内置示例图",
   "export.recent": "最近导出",
-  "export.recentEmpty":
-    "还没有导出。在 Lightroom Classic 导出时添加「LighterRoom 导出管道」后期处理动作即可。",
+  "export.recentEmpty": "还没有导出。在 Lightroom Classic 导出时添加「LighterRoom 导出管道」后期处理动作即可。",
   "export.state.running": "处理中",
   "export.state.done": "已完成",
   "export.state.partial": "完成，有失败",
@@ -401,19 +400,12 @@ export function setLanguagePref(pref: LanguagePref) {
   else localStorage.setItem(PREF_KEY, pref);
 }
 
-const systemLang: "zh" | "en" = navigator.language
-  .toLowerCase()
-  .startsWith("zh")
-  ? "zh"
-  : "en";
+const systemLang: "zh" | "en" = navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en";
 const pref = languagePref();
 export const lang: "zh" | "en" = pref === "system" ? systemLang : pref;
 document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
 
-export function t(
-  key: Key,
-  vars: Record<string, string | number> = {},
-): string {
+export function t(key: Key, vars: Record<string, string | number> = {}): string {
   const template: string = lang === "zh" ? zh[key] : en[key];
   return template.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? `{${k}}`));
 }
