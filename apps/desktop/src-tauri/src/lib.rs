@@ -36,6 +36,14 @@ fn is_chinese() -> bool {
     lang::is_chinese()
 }
 
+fn show_main(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
 fn toggle_window(app: &tauri::AppHandle, label: &str) {
     if let Some(w) = app.get_webview_window(label) {
         if w.is_visible().unwrap_or(false) {
@@ -330,6 +338,9 @@ pub fn run() {
                 runtime_dir: runtime_dir.clone(),
             });
             build_tray(app, &watching)?;
+            // Launching the app by hand opens its window; closing it keeps
+            // LighterRoom in the menu bar / tray.
+            show_main(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -372,6 +383,13 @@ pub fn run() {
         .expect("error while building LighterRoom");
 
     app.run(|handle, event| {
+        // Clicking the Dock or Applications icon while LighterRoom runs
+        // with its window closed brings the window back.
+        #[cfg(target_os = "macos")]
+        if let RunEvent::Reopen { .. } = event {
+            show_main(handle);
+            return;
+        }
         if let RunEvent::Exit = event {
             if let Some(state) = handle.try_state::<AppState>() {
                 state.watch.shutdown();
