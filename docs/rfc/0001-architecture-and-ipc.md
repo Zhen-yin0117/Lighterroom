@@ -1,6 +1,6 @@
 # RFC-0001：LighterRoom 架构与 IPC 协议定稿（Step 0）
 
-- 状态：**Draft，待确认**（确认后进入 M1）
+- 状态：**Accepted**（2026-12-17 确认，R1–R3 均采纳建议方案；进入 M1）
 - 对应 SPEC：README.md 第 4、5、6 节
 - 范围：IPC 精确 Schema、通道生命周期与目录事务时序、`raw_preview` 字节级解析策略、导出管道临时文件清理、实现前风险
 
@@ -389,7 +389,7 @@
 `Info.lua` 的关键字段：
 
 ```lua
-LrSdkVersion = 13.0, LrSdkMinimumVersion = 10.0,   -- 最低版本见风险 R1
+LrSdkVersion = 13.0, LrSdkMinimumVersion = 12.0,   -- 最低版本见风险 R1
 LrToolkitIdentifier = "dev.lighterroom.companion",
 LrInitPlugin = "InitBridge.lua",
 LrForceInitPlugin = true,                            -- LrC 启动时就初始化，不用等用户点插件菜单
@@ -581,15 +581,15 @@ end
 
 ### R1. 文件夹锁定时序与最低 LrC 版本【M1 第一天实测】
 `getFolderByPath` 在新文件夹的入库事务提交后，多久能返回非 nil？`setActiveSources({folder})` 是否在所有目标版本上都能稳定压过"上一次导入"？SDK 文档没有给出保证。§3.3 已经设计了"轮询 10×200 ms 加上 `getActiveSources()` 回读确认"，但**最低支持版本**取决于实测结果。
-**需要你确认**：最低支持 LrC 版本定为多少？我建议 **LrC 12（2023）及以上**，M1 在你本机的 LrC 版本上实测。
+**决议**：最低支持 **LrC 12（2023）及以上**（`LrSdkMinimumVersion = 12.0`），M1 在 LrC 15.2.1 上实测。
 
 ### R2. 色标写入依赖 LrC 当前的"色标集"名称
 `setRawMetadata('label', …)` 写入的是**文字**，LrC 只有在文字和当前色标集的名称一致时才显示颜色。中文版 LrC 默认色标集的名称是本地化的，SDK 又**读不到**当前色标集的定义。所以英文 "Red" 写进中文 LrC 后，可能只是一段文字，不显示颜色。
-**建议**：M3 只保证星级和 Pick/Reject（这两项与语言无关）100% 准确；色标作为可选项，在设置里让用户填写自己色标集的 5 个名称（默认按 LrC 界面语言预填）。**需要你确认是否接受这样做。**
+**建议**：M3 只保证星级和 Pick/Reject（这两项与语言无关）100% 准确；色标作为可选项，在设置里让用户填写自己色标集的 5 个名称（默认按 LrC 界面语言预填）。**决议**：已采纳。
 
 ### R3. 指令通道端口改由插件绑定，偏离 SPEC 4.1.3
 SPEC 写的是"伴侣端生成 `plugin_socket_port`"。但真正 bind 端口的是插件，桌面端预选端口存在被抢占的竞态；而且休眠重建 socket 后端口最好能变。本 RFC 改为插件 `bind(port=0)`、通过心跳上报，`runtime.json` 里的这个字段只做诊断记录，同时新增 `fallback_commands` 心跳捎带作为兜底。另外，LrSocket 单行消息的上限 SDK 没有说明，暂定 64 KiB 加分片，M1 用 500 条路径的指令实测。
-**需要你确认是否接受这处 SPEC 调整。**
+**决议**：已采纳，SPEC 4.1.3 以本 RFC 为准。
 
 ---
 
