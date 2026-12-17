@@ -3,9 +3,12 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useEffect, useRef, useState } from "react";
 import { api, onBridgeEvent, type Ack, type Outcome, type SyncError } from "./bridge";
+import { onWatchEvent } from "./watch";
 
 export interface Job {
   group: string;
+  /** "drop": a folder the user dropped. "watch": a watch session import. */
+  source: "drop" | "watch";
   folder: string;
   fileCount: number;
   pendingIds: string[];
@@ -44,6 +47,30 @@ export function useJobs() {
     [],
   );
 
+  // Imports started by watch sessions in the Rust side.
+  useEffect(
+    () =>
+      onWatchEvent((e) => {
+        if (e.kind !== "sync_started") return;
+        setJobs((all) =>
+          [
+            {
+              group: e.group,
+              source: "watch" as const,
+              folder: e.folder,
+              fileCount: e.file_count,
+              pendingIds: e.command_ids,
+              acks: [],
+              failure: null,
+              startedAt: Date.now(),
+            },
+            ...all,
+          ].slice(0, 50),
+        );
+      }),
+    [],
+  );
+
   const sync = async (path: string) => {
     try {
       const s = await api.syncFolder(path);
@@ -52,6 +79,7 @@ export function useJobs() {
         [
           {
             group: s.group,
+            source: "drop" as const,
             folder: s.folder,
             fileCount: s.file_count,
             pendingIds: s.command_ids,
@@ -110,4 +138,11 @@ export function totals(j: Job) {
     }),
     { imported: 0, skipped: 0, failed: 0, locked: false },
   );
+}
+
+/** Watch catch-ups that found nothing new are noise in the log. */
+export function isWorthShowing(j: Job): boolean {
+  if (j.source !== "watch" || jobState(j) !== "done") return true;
+  const sum = totals(j);
+  return sum.imported > 0 || sum.failed > 0;
 }

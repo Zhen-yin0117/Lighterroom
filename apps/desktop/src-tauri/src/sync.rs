@@ -63,10 +63,13 @@ pub fn plan(path: &Path, opts: SyncOptions) -> Result<SyncPlan, SyncError> {
     if files.is_empty() && opts.mode != SyncMode::LockOnly {
         return Err(SyncError::NoSupportedImages(folder));
     }
-    Ok(slice(folder, files, opts))
+    Ok(plan_files(folder, files, opts))
 }
 
-fn slice(folder: String, files: Vec<String>, opts: SyncOptions) -> SyncPlan {
+/// Slice an explicit file list (watch sessions send only the new files).
+/// `import_only` also sets `only_if_active_source_is` to the folder, so the
+/// plug-in never moves the user's view (RFC §3.3).
+pub fn plan_files(folder: String, files: Vec<String>, opts: SyncOptions) -> SyncPlan {
     let group = protocol::new_id();
     let file_count = files.len();
     // Slice by count (≤ 500) and by bytes, so one line always stays under
@@ -96,7 +99,7 @@ fn slice(folder: String, files: Vec<String>, opts: SyncOptions) -> SyncPlan {
                 files,
                 switch_to: opts.switch_to,
                 select: Some(opts.select),
-                only_if_active_source_is: None,
+                only_if_active_source_is: (opts.mode == SyncMode::ImportOnly).then(|| folder.clone()),
                 batch: Some(Batch { seq: i as u32 + 1, total, group: Some(group.clone()) }),
             })
         })
@@ -111,7 +114,7 @@ mod tests {
     #[test]
     fn slices_large_folders_into_one_group() {
         let files: Vec<String> = (0..1201).map(|i| format!("/p/IMG_{i:04}.CR3")).collect();
-        let plan = slice("/p".into(), files, SyncOptions::default());
+        let plan = plan_files("/p".into(), files, SyncOptions::default());
         assert_eq!(plan.commands.len(), 3);
         let batches: Vec<_> = plan
             .commands
@@ -132,7 +135,7 @@ mod tests {
         // 500 long paths must stay under the 64 KiB line limit.
         let long = format!("/Volumes/Photo SSD/{}/", "很长的目录名".repeat(12));
         let files: Vec<String> = (0..500).map(|i| format!("{long}DSC{i:05}.ARW")).collect();
-        let plan = slice(long.clone(), files, SyncOptions::default());
+        let plan = plan_files(long.clone(), files, SyncOptions::default());
         assert!(plan.commands.len() > 1, "long paths force more slices");
         for c in &plan.commands {
             let env = c.clone().into_envelope(&"t".repeat(43));

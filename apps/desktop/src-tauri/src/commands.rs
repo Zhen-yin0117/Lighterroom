@@ -4,6 +4,7 @@ use crate::ipc::protocol::Command;
 use crate::ipc::{Bridge, CommandOutcome, LinkStatus};
 use crate::plugin_manager::{self, PluginState};
 use crate::sync::{self, SyncError, SyncOptions};
+use crate::watcher::session::{SessionView, WatchError, WatchManager};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -11,6 +12,7 @@ use tauri::State;
 
 pub struct AppState {
     pub bridge: Bridge,
+    pub watch: WatchManager,
     /// The plug-in folder shipped with this build.
     pub bundled_plugin: Option<PathBuf>,
 }
@@ -105,4 +107,25 @@ pub fn reveal_modules_dir() -> Result<(), String> {
     let program = "xdg-open";
     std::process::Command::new(program).arg(&dir).spawn().map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[tauri::command]
+pub fn list_watch_sessions(state: State<'_, AppState>) -> Vec<SessionView> {
+    state.watch.list()
+}
+
+/// Start watching a folder: new images are imported without moving the view.
+#[tauri::command]
+pub fn add_watch_session(state: State<'_, AppState>, path: String) -> Result<SessionView, WatchError> {
+    state.watch.add(std::path::Path::new(&path))
+}
+
+#[tauri::command]
+pub fn set_watch_enabled(state: State<'_, AppState>, id: String, enabled: bool) -> Result<(), WatchError> {
+    state.watch.set_enabled(&id, enabled)
+}
+
+#[tauri::command]
+pub fn remove_watch_session(state: State<'_, AppState>, id: String) -> Result<(), WatchError> {
+    state.watch.remove(&id)
 }
