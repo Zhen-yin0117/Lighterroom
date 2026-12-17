@@ -5,6 +5,7 @@ ring that the status dialog and the diagnostics bundle (M5) can read.
 ]]
 
 local LrLogger = import "LrLogger"
+local LrPathUtils = import "LrPathUtils"
 
 local logger = LrLogger("LighterRoom")
 logger:enable("logfile")
@@ -15,9 +16,42 @@ local RING_SIZE = 200
 local ring = {}
 local ringNext = 1
 
+-- Also append to ~/.lighterroom/plugin.log: the LrLogger file location
+-- differs between Lightroom Classic versions, and the desktop companion
+-- collects this file for the diagnostics bundle (M5).
+local MAX_FILE_BYTES = 1024 * 1024
+local filePath = nil
+pcall(function()
+	local home = LrPathUtils.getStandardFilePath("home")
+	if home and home ~= "" then
+		filePath = LrPathUtils.child(LrPathUtils.child(home, ".lighterroom"), "plugin.log")
+	end
+end)
+
+local function appendFile(line)
+	if not filePath then
+		return
+	end
+	local f = io.open(filePath, "a")
+	if not f then
+		return -- folder missing: the companion has never run
+	end
+	if f:seek("end") > MAX_FILE_BYTES then
+		f:close()
+		f = io.open(filePath, "w")
+		if not f then
+			return
+		end
+	end
+	f:write(line, "\n")
+	f:close()
+end
+
 local function push(level, msg)
-	ring[ringNext] = string.format("%s %s %s", os.date("%H:%M:%S"), level, msg)
+	local line = string.format("%s %s %s", os.date("%Y-%m-%d %H:%M:%S"), level, msg)
+	ring[ringNext] = line
 	ringNext = ringNext % RING_SIZE + 1
+	pcall(appendFile, line)
 end
 
 local function format(fmt, ...)

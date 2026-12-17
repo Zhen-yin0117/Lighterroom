@@ -17,13 +17,9 @@ local Runtime = {}
 local cached = nil -- { port = n, token = s, pid = n }
 
 local function runtimePath()
-	local home
-	if WIN_ENV then
-		home = os.getenv("USERPROFILE")
-	else
-		home = os.getenv("HOME")
-	end
-	if not home or home == "" then
+	-- Official SDK call; os.getenv is not reliable inside Lightroom Classic.
+	local ok, home = pcall(LrPathUtils.getStandardFilePath, "home")
+	if not ok or not home or home == "" then
 		return nil
 	end
 	return LrPathUtils.child(LrPathUtils.child(home, ".lighterroom"), "runtime.json")

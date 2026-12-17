@@ -111,10 +111,14 @@ local function runBridge(context)
 			port = 0,
 			mode = "receive",
 			onConnecting = function(_, port)
+				-- Also fires after every idle-timeout reconnect with the same port.
+				local changed = (State.socketPort ~= port)
 				State.socketPort = port
 				State.socketState = "listening"
-				State.heartbeatDue = true -- tell the desktop the new port at once
-				Log.info("command socket listening on 127.0.0.1:%s", tostring(port))
+				if changed then
+					State.heartbeatDue = true -- tell the desktop the new port at once
+					Log.info("command socket listening on 127.0.0.1:%s", tostring(port))
+				end
 			end,
 			onConnected = function()
 				State.socketState = "connected"
